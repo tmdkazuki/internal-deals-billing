@@ -1,0 +1,167 @@
+// 月次行・フォロー行の自動作成と、月次の金額・粗利・インセンの算出
+import { addMonths, calcProfit, dayOf, settle, type ProfitResult } from "../shared/calc";
+import { all, getSettings } from "./db";
+import type { Env, SessionUser } from "./env";
+import { atLeast } from "../shared/calc";
+
+/** メンバーは自分が担当（案件・要員・インセン）の案件だけ見える */
+export function dealScope(user: SessionUser, alias = "d"): { sql: string; params: unknown[] } {
+  if (atLeast(user.role, "manager")) return { sql: "1=1", params: [] };
+  return {
+    sql: `(${alias}.sales_owner_id = ? OR ${alias}.resource_owner_id = ? OR ${alias}.sales_incentive_owner_id = ? OR ${alias}.resource_incentive_owner_id = ?)`,
+    params: [user.id, user.id, user.id, user.id],
+  };
+}
+
+/** その月に稼働している案件（契約期間が重なる・期間未入力で稼働中） */
+export function activeInMonthSql(month: string) {
+  const start = `${month}-01`;
+  const end = dayOf(month, 31);
+  return {
+    sql: `d.status != 'planned' AND (
+      COALESCE(d.client_contract_start, d.resource_contract_start, '0000-00-00') <= ? AND
+      (COALESCE(d.client_contract_end, d.resource_contract_end) IS NULL AND d.status = 'active'
+        OR COALESCE(d.client_contract_end, d.resource_contract_end) >= ?))`,
+    params: [end, start],
+  };
+}
+
+/** 対象月の月次行・フォロー行を（無ければ）作る。期限は設定の「翌月◯日」「当月◯日」から */
+export async function ensureMonth(env: Env, month: string): Promise<number> {
+  const s = await getSettings(env);
+  const next = addMonths(month, 1);
+  const n = (k: string, d: number) => Number(s[k]) || d;
+  const act = activeInMonthSql(month);
+  const deals = await all<{ id: number; sales_owner_id: number | null; resource_owner_id: number | null; client_contact: string | null; resource_contact: string | null; engineer_contact: string | null; incentive_pay_lag: number }>(
+    env.DB,
+    `SELECT d.id, d.sales_owner_id, d.resource_owner_id, d.client_contact, d.resource_contact, e.contact_name AS engineer_contact, d.incentive_pay_lag
+       FROM deals d LEFT JOIN engineers e ON e.id = d.engineer_id WHERE ${act.sql}`,
+    ...act.params,
+  );
+  const stmts: D1PreparedStatement[] = [];
+  for (const d of deals) {
+    stmts.push(
+      env.DB.prepare(
+        `INSERT OR IGNORE INTO monthly (deal_id, month, incentive_pay_month, report_received_due, report_sent_due, bp_invoice_due, client_invoice_due)
+         VALUES (?,?,?,?,?,?,?)`,
+      ).bind(
+        d.id, month, addMonths(month, d.incentive_pay_lag ?? 1),
+        dayOf(next, n("due_report_received", 3)), dayOf(next, n("due_report_sent", 5)),
+        dayOf(next, n("due_bp_invoice", 5)), dayOf(next, n("due_client_invoice", 7)),
+      ),
+      env.DB.prepare(
+        `INSERT OR IGNORE INTO followups (deal_id, month, side, owner_id, contact_person, contact_due, record_due) VALUES (?,?,?,?,?,?,?)`,
+      ).bind(d.id, month, "client", d.sales_owner_id, d.client_contact, dayOf(month, n("due_contact", 20)), dayOf(month, n("due_record", 25))),
+      env.DB.prepare(
+        `INSERT OR IGNORE INTO followups (deal_id, month, side, owner_id, contact_person, contact_due, record_due) VALUES (?,?,?,?,?,?,?)`,
+      ).bind(d.id, month, "resource", d.resource_owner_id, d.resource_contact ?? d.engineer_contact, dayOf(month, n("due_contact", 20)), dayOf(month, n("due_record", 25))),
+    );
+  }
+  for (let i = 0; i < stmts.length; i += 90) await env.DB.batch(stmts.slice(i, i + 90));
+  return deals.length;
+}
+
+export interface MonthlyRow {
+  id: number; deal_id: number; month: string; work_hours: number | null;
+  sales_amount: number | null; cost_amount: number | null; extra_cost: number; support_fee: number | null;
+  incentive_pay_month: string | null;
+  report_received_at: string | null; report_received_due: string | null;
+  report_sent_at: string | null; report_sent_due: string | null;
+  bp_invoice_received_at: string | null; bp_invoice_due: string | null;
+  client_invoice_sent_at: string | null; client_invoice_due: string | null;
+  invoice_id: number | null; confirmed: number; notes: string | null;
+  // deal 側
+  project_name: string; code: string | null; status: string;
+  client_company_id: number | null; client_name: string | null; client_contact: string | null;
+  engineer_id: number | null; engineer_name: string | null; bp_name: string | null; resource_contact: string | null;
+  sales_owner_id: number | null; resource_owner_id: number | null;
+  sales_incentive_owner_id: number | null; resource_incentive_owner_id: number | null;
+  sales_owner_name: string | null; resource_owner_name: string | null;
+  price: number; cost: number; deal_support_fee: number; support_fee_payee: string | null; support_fee_pay_day: string | null;
+  sales_incentive_rate: number; resource_incentive_rate: number;
+  c_settle_lower: number | null; c_settle_upper: number | null; c_under_rate: number | null; c_over_rate: number | null;
+  r_settle_lower: number | null; r_settle_upper: number | null; r_under_rate: number | null; r_over_rate: number | null;
+  report_send_required: number; co_owner: string | null;
+  client_pay_month_offset: number; client_pay_day: number; resource_pay_month_offset: number; resource_pay_day: number;
+}
+
+export interface MonthlyComputed extends MonthlyRow {
+  calc_sales: number; calc_cost: number; calc_support_fee: number;
+  profit: ProfitResult;
+  open_tasks: string[];  // 未対応の作業
+}
+
+export const MONTHLY_SELECT = `
+  SELECT m.*, d.project_name, d.code, d.status, d.client_company_id, c.name AS client_name, d.client_contact,
+    d.engineer_id, e.name AS engineer_name, bp.name AS bp_name, COALESCE(d.resource_contact, e.contact_name) AS resource_contact,
+    d.sales_owner_id, d.resource_owner_id, d.sales_incentive_owner_id, d.resource_incentive_owner_id,
+    su.name AS sales_owner_name, ru.name AS resource_owner_name,
+    d.price, d.cost, d.support_fee AS deal_support_fee, d.support_fee_payee, d.support_fee_pay_day,
+    d.sales_incentive_rate, d.resource_incentive_rate,
+    d.c_settle_lower, d.c_settle_upper, d.c_under_rate, d.c_over_rate,
+    d.r_settle_lower, d.r_settle_upper, d.r_under_rate, d.r_over_rate,
+    d.report_send_required, d.co_owner,
+    d.client_pay_month_offset, d.client_pay_day, d.resource_pay_month_offset, d.resource_pay_day
+  FROM monthly m
+  JOIN deals d ON d.id = m.deal_id
+  LEFT JOIN companies c ON c.id = d.client_company_id
+  LEFT JOIN engineers e ON e.id = d.engineer_id
+  LEFT JOIN companies bp ON bp.id = e.company_id
+  LEFT JOIN users su ON su.id = d.sales_owner_id
+  LEFT JOIN users ru ON ru.id = d.resource_owner_id`;
+
+export function computeMonthly(r: MonthlyRow): MonthlyComputed {
+  const sales = r.sales_amount ?? settle({ base: r.price, lower: r.c_settle_lower, upper: r.c_settle_upper, underRate: r.c_under_rate, overRate: r.c_over_rate }, r.work_hours);
+  const cost = r.cost_amount ?? settle({ base: r.cost, lower: r.r_settle_lower, upper: r.r_settle_upper, underRate: r.r_under_rate, overRate: r.r_over_rate }, r.work_hours);
+  const fee = r.support_fee ?? r.deal_support_fee ?? 0;
+  const profit = calcProfit({
+    sales, cost, supportFee: fee, extraCost: r.extra_cost || 0,
+    salesOwnerId: r.sales_owner_id, resourceOwnerId: r.resource_owner_id,
+    salesRate: r.sales_incentive_rate, resourceRate: r.resource_incentive_rate,
+    salesIncentiveOwnerId: r.sales_incentive_owner_id, resourceIncentiveOwnerId: r.resource_incentive_owner_id,
+  });
+  const open: string[] = [];
+  if (r.work_hours == null) open.push("稼働時間");
+  if (!r.report_received_at) open.push("作業報告書受領");
+  if (r.report_send_required && !r.report_sent_at) open.push("作業報告書送付");
+  if (r.bp_name && !r.bp_invoice_received_at) open.push("BP請求書受領");
+  if (!r.client_invoice_sent_at) open.push("請求書送付");
+  return { ...r, calc_sales: sales, calc_cost: cost, calc_support_fee: fee, profit, open_tasks: open };
+}
+
+export async function loadMonthly(env: Env, user: SessionUser, month: string, extraWhere = "", ...extra: unknown[]) {
+  const scope = dealScope(user);
+  const rows = await all<MonthlyRow>(
+    env.DB,
+    `${MONTHLY_SELECT} WHERE m.month = ? AND ${scope.sql} ${extraWhere} ORDER BY c.name, d.project_name, e.name`,
+    month, ...scope.params, ...extra,
+  );
+  return rows.map(computeMonthly);
+}
+
+/** 担当ごとの配分粗利・インセン（月次行の配列から集計） */
+export function aggregateByOwner(rows: MonthlyComputed[]) {
+  const map = new Map<string, { userId: number | null; profit: number; incentive: number; salesProfit: number; resourceProfit: number; salesIncentive: number; resourceIncentive: number; deals: number }>();
+  const get = (id: number | null) => {
+    const k = String(id ?? "none");
+    if (!map.has(k)) map.set(k, { userId: id, profit: 0, incentive: 0, salesProfit: 0, resourceProfit: 0, salesIncentive: 0, resourceIncentive: 0, deals: 0 });
+    return map.get(k)!;
+  };
+  let grossTotal = 0, allocated = 0;
+  for (const r of rows) {
+    grossTotal += r.profit.grossProfit;
+    const touched = new Set<string>();
+    for (const o of r.profit.byOwner) {
+      const p = get(o.ownerId);
+      p.profit += o.profit;
+      allocated += o.profit;
+      if (o.side === "sales") p.salesProfit += o.profit; else p.resourceProfit += o.profit;
+      touched.add(String(o.ownerId ?? "none"));
+      const q = get(o.incentiveOwnerId);
+      q.incentive += o.incentive;
+      if (o.side === "sales") q.salesIncentive += o.incentive; else q.resourceIncentive += o.incentive;
+    }
+    for (const k of touched) map.get(k)!.deals++;
+  }
+  return { owners: [...map.values()], grossTotal, allocated, consistent: grossTotal === allocated };
+}

@@ -1,0 +1,3 @@
+# ローカル開発用（.dev.vars にコピーして使う。コミットしない）
+# RESEND_API_KEY=re_xxx
+# SLACK_WEBHOOK_URL=https://hooks.slack.com/services/xxx

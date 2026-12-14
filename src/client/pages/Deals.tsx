@@ -1,0 +1,137 @@
+import { useEffect, useState } from "react";
+import { api } from "../api";
+import { calcProfit, nextRenewal, yen } from "../../shared/calc";
+import { DEAL_GROUPS } from "../fields";
+import { attempt, Badge, FieldForm, Link, Loading, Money, Page, STATUS_LABEL, navigate, useApi, useCan, useLocation, useLookups } from "../ui";
+import { DocumentList, UploadButton } from "./Documents";
+
+export function DealList() {
+  const { query } = useLocation();
+  const [q, setQ] = useState(query.get("q") ?? "");
+  const [status, setStatus] = useState("active");
+  const [owner, setOwner] = useState("");
+  const lk = useLookups();
+  const { data, error } = useApi<any[]>(`/deals?status=${status}&owner=${owner}&q=${encodeURIComponent(q)}`);
+  return <Page title="案件" sub="1行＝1要員×1案件（アサイン）" actions={<Link to="/deals/new" className="btn primary">＋案件</Link>}>
+    <div className="filters">
+      <input placeholder="案件名・会社・要員・管理IDで検索" value={q} onChange={(e) => setQ(e.target.value)} />
+      <select value={status} onChange={(e) => setStatus(e.target.value)}><option value="">すべて</option><option value="planned">予定</option><option value="active">稼働中</option><option value="ended">終了</option></select>
+      <select value={owner} onChange={(e) => setOwner(e.target.value)}><option value="">担当：全員</option>{lk.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>
+    </div>
+    {!data ? <Loading error={error} /> : <div className="table-wrap"><table className="list">
+      <thead><tr><th>状態</th><th>案件会社</th><th>案件名</th><th>要員（所属）</th><th>案件担当</th><th>要員担当</th><th className="r">売上</th><th className="r">原価</th><th className="r">粗利</th><th>次回更新日</th><th>更新対応</th></tr></thead>
+      <tbody>{data.map((d) => {
+        const nr = nextRenewal(d.client_contract_end, d.resource_contract_end);
+        return <tr key={d.id} onClick={() => navigate(`/deals/${d.id}`)} className="clickable">
+          <td><Badge kind={d.status}>{STATUS_LABEL[d.status]}</Badge></td>
+          <td>{d.client_name}</td><td><Link to={`/deals/${d.id}`}>{d.project_name}</Link>{d.code && <small className="muted"> {d.code}</small>}</td>
+          <td>{d.engineer_name}<small className="muted">（{d.bp_name ?? "自社"}）</small></td>
+          <td>{d.sales_owner_name ?? <span className="error-text">未割当</span>}</td><td>{d.resource_owner_name ?? <span className="error-text">未割当</span>}</td>
+          <td className="r"><Money v={d.price} /></td><td className="r"><Money v={d.cost} /></td><td className="r b"><Money v={d.gross_profit} sign /></td>
+          <td>{nr ?? ""}</td><td>{d.renewal_status}</td>
+        </tr>;
+      })}</tbody>
+    </table>{data.length === 0 && <p className="muted pad">該当する案件はありません。</p>}</div>}
+  </Page>;
+}
+
+export function DealEdit({ id }: { id?: number }) {
+  const { data, error } = useApi<any>(id ? `/deals/${id}` : null);
+  const [v, setV] = useState<Record<string, any> | null>(id ? null : { status: "active", renewal_status: "未確認", incentive_pay_lag: 1, client_pay_month_offset: 1, client_pay_day: 31, resource_pay_month_offset: 1, resource_pay_day: 31, price: 0, cost: 0, support_fee: 0, sales_incentive_rate: 0, resource_incentive_rate: 0 });
+  const lk = useLookups();
+  useEffect(() => { if (data) setV(data.deal); }, [data]);
+  if (!v) return <Page title="案件の編集"><Loading error={error} /></Page>;
+  const p = calcProfit({ sales: v.price || 0, cost: v.cost || 0, supportFee: v.support_fee || 0, extraCost: 0, salesOwnerId: v.sales_owner_id, resourceOwnerId: v.resource_owner_id, salesRate: v.sales_incentive_rate || 0, resourceRate: v.resource_incentive_rate || 0 });
+  const save = async () => {
+    const r = await attempt(() => id ? api.put(`/deals/${id}`, v) : api.post("/deals", v), "保存しました");
+    if (r) navigate(`/deals/${id ?? r.id}`);
+  };
+  const eng = lk.engineers.find((e) => e.id === v.engineer_id);
+  return <Page title={id ? "案件の編集" : "案件の登録"} actions={<><button onClick={() => history.back()}>戻る</button><button className="primary" onClick={save}>保存</button></>}>
+    <div className="preview-bar">
+      <span>要員所属：<b>{eng ? eng.company_name ?? "自社" : "—"}</b></span>
+      <span>粗利：<b>{yen(p.grossProfit)}</b></span>
+      <span>案件側粗利：{yen(p.salesSideProfit)} → インセン {yen(p.salesIncentive)}</span>
+      <span>要員側粗利：{yen(p.resourceSideProfit)} → インセン {yen(p.resourceIncentive)}</span>
+      <span>次回更新日：{nextRenewal(v.client_contract_end, v.resource_contract_end) ?? "—"}</span>
+    </div>
+    <FieldForm groups={DEAL_GROUPS} value={v} onChange={setV} />
+    <div className="form-foot"><button className="primary" onClick={save}>保存</button></div>
+  </Page>;
+}
+
+export function DealDetail({ id }: { id: number }) {
+  const { data, error, reload } = useApi<any>(`/deals/${id}`);
+  const can = useCan();
+  const lk = useLookups();
+  const [tab, setTab] = useState("monthly");
+  if (!data) return <Page title="案件"><Loading error={error} /></Page>;
+  const d = data.deal;
+  const eng = lk.engineers.find((e) => e.id === d.engineer_id);
+  const client = lk.companies.find((c) => c.id === d.client_company_id);
+  const u = (x: number | null) => lk.users.find((y) => y.id === x)?.name ?? "未割当";
+  const p = calcProfit({ sales: d.price, cost: d.cost, supportFee: d.support_fee, extraCost: 0, salesOwnerId: d.sales_owner_id, resourceOwnerId: d.resource_owner_id, salesRate: d.sales_incentive_rate, resourceRate: d.resource_incentive_rate });
+  return <Page title={d.project_name} sub={<><Badge kind={d.status}>{STATUS_LABEL[d.status]}</Badge> {client?.name} ／ {eng?.name}（{eng?.company_name ?? "自社"}） {d.code && `／ ${d.code}`}</>}
+    actions={<>
+      <Link to={`/deals/${id}/edit`} className="btn primary">編集</Link>
+      <button onClick={async () => { const r = await attempt(() => api.post(`/deals/${id}/copy`), "コピーしました（予定として作成）"); if (r) navigate(`/deals/${r.id}/edit`); }}>コピーして更新案件を作る</button>
+      {can("executive") && <button className="danger" onClick={async () => { if (confirm("この案件と月次・フォローの記録を削除します。よろしいですか？")) { const r = await attempt(() => api.del(`/deals/${id}`), "削除しました"); if (r) navigate("/deals"); } }}>削除</button>}
+    </>}>
+    <div className="summary-grid">
+      <div className="card"><h3>担当</h3><dl>
+        <dt>案件担当（自社）</dt><dd>{u(d.sales_owner_id)}</dd><dt>要員担当（自社）</dt><dd>{u(d.resource_owner_id)}</dd>
+        <dt>案件担当者（先方）</dt><dd>{d.client_contact}</dd><dt>要員担当者（BP）</dt><dd>{d.resource_contact}</dd>
+        <dt>共同</dt><dd>{d.co_owner}</dd><dt>商流</dt><dd>{d.commercial_flow}</dd></dl></div>
+      <div className="card"><h3>金額（月額）</h3><dl>
+        <dt>売上</dt><dd><Money v={d.price} /></dd><dt>要員原価</dt><dd><Money v={d.cost} /></dd>
+        <dt>支援費</dt><dd><Money v={d.support_fee} /> {d.support_fee_payee && `（${d.support_fee_payee}・${d.support_fee_pay_day ?? ""}）`}</dd>
+        <dt>粗利</dt><dd className="b"><Money v={p.grossProfit} sign /></dd>
+        <dt>案件側インセン</dt><dd>{u(d.sales_incentive_owner_id ?? d.sales_owner_id)}・{(d.sales_incentive_rate * 100).toFixed(1)}% → {yen(p.salesIncentive)}</dd>
+        <dt>要員側インセン</dt><dd>{u(d.resource_incentive_owner_id ?? d.resource_owner_id)}・{(d.resource_incentive_rate * 100).toFixed(1)}% → {yen(p.resourceIncentive)}</dd></dl></div>
+      <div className="card"><h3>契約</h3><dl>
+        <dt>案件側</dt><dd>{d.client_contract_start ?? "?"} 〜 {d.client_contract_end ?? "?"}（更新日 {d.client_renewal_date ?? "—"}）</dd>
+        <dt>注文書受領</dt><dd>{d.client_order_received_at ?? <span className="error-text">未受領</span>}</dd>
+        <dt>要員側</dt><dd>{d.resource_contract_start ?? "?"} 〜 {d.resource_contract_end ?? "?"}（更新日 {d.resource_renewal_date ?? "—"}）</dd>
+        <dt>注文書送付</dt><dd>{d.resource_order_sent_at ?? <span className="error-text">未送付</span>}</dd>
+        <dt>次回更新日</dt><dd className="b">{nextRenewal(d.client_contract_end, d.resource_contract_end) ?? "—"}</dd>
+        <dt>更新対応</dt><dd>{d.renewal_status}</dd><dt>書類完了期限</dt><dd>{d.contract_docs_due}</dd></dl></div>
+      <div className="card"><h3>精算・支払い</h3><dl>
+        <dt>案件側 精算</dt><dd>{d.c_settle_lower ?? "—"}〜{d.c_settle_upper ?? "—"}h</dd>
+        <dt>要員側 精算</dt><dd>{d.r_settle_lower ?? "—"}〜{d.r_settle_upper ?? "—"}h</dd>
+        <dt>入金サイト</dt><dd>{["当月", "翌月", "翌々月", "3ヶ月後"][d.client_pay_month_offset]} {d.client_pay_day >= 31 ? "末日" : `${d.client_pay_day}日`}</dd>
+        <dt>支払サイト</dt><dd>{["当月", "翌月", "翌々月", "3ヶ月後"][d.resource_pay_month_offset]} {d.resource_pay_day >= 31 ? "末日" : `${d.resource_pay_day}日`}</dd>
+        <dt>報告書送付</dt><dd>{d.report_send_required ? `必要 ${d.report_send_condition ?? ""}` : "不要"}</dd>
+        <dt>提出ルール</dt><dd className="pre">{d.submit_rules}</dd></dl></div>
+    </div>
+    {(d.other_conditions || d.notes || d.client_text_evidence || d.resource_text_evidence) && <div className="card"><dl>
+      {d.other_conditions && <><dt>条件</dt><dd className="pre">{d.other_conditions}</dd></>}
+      {d.client_text_evidence && <><dt>案件側エビデンス</dt><dd className="pre">{d.client_text_evidence}</dd></>}
+      {d.resource_text_evidence && <><dt>要員側エビデンス</dt><dd className="pre">{d.resource_text_evidence}</dd></>}
+      {d.notes && <><dt>備考</dt><dd className="pre">{d.notes}</dd></>}
+      {d.source_ref && <><dt>元表</dt><dd>{d.source_ref}</dd></>}
+      {data.hearing && <><dt>ヒアリング</dt><dd><Link to={`/hearings/${data.hearing.id}`}>{data.hearing.title}</Link></dd></>}
+    </dl></div>}
+
+    <div className="tabs">
+      <button className={tab === "monthly" ? "on" : ""} onClick={() => setTab("monthly")}>月次（{data.monthly.length}）</button>
+      <button className={tab === "follow" ? "on" : ""} onClick={() => setTab("follow")}>フォロー（{data.followups.length}）</button>
+      <button className={tab === "docs" ? "on" : ""} onClick={() => setTab("docs")}>書類（{data.documents.length}）</button>
+    </div>
+    {tab === "monthly" && <div className="table-wrap"><table>
+      <thead><tr><th>対象月</th><th className="r">稼働</th><th className="r">売上</th><th className="r">原価</th><th className="r">支援費</th><th className="r">粗利</th><th className="r">案件側インセン</th><th className="r">要員側インセン</th><th>報酬支払月</th><th>未対応</th></tr></thead>
+      <tbody>{data.monthly.map((m: any) => <tr key={m.id}>
+        <td><Link to={`/monthly?month=${m.month}#m${m.id}`}>{m.month}</Link></td><td className="r">{m.work_hours ?? "—"}</td>
+        <td className="r"><Money v={m.calc_sales} /></td><td className="r"><Money v={m.calc_cost} /></td><td className="r"><Money v={m.calc_support_fee + m.extra_cost} /></td>
+        <td className="r b"><Money v={m.profit.grossProfit} sign /></td><td className="r"><Money v={m.profit.salesIncentive} /></td><td className="r"><Money v={m.profit.resourceIncentive} /></td>
+        <td>{m.incentive_pay_month}</td><td>{m.open_tasks.length ? <span className="error-text">{m.open_tasks.join("・")}</span> : "完了"}</td>
+      </tr>)}</tbody></table>{!data.monthly.length && <p className="muted pad">月次の記録はまだありません（「月次・経理」で月を作成すると出ます）。</p>}</div>}
+    {tab === "follow" && <div className="table-wrap"><table>
+      <thead><tr><th>月</th><th>側</th><th>担当</th><th>連絡</th><th>記録</th><th>担当業務</th><th>増員予定</th><th>フェーズ</th><th>所感</th></tr></thead>
+      <tbody>{data.followups.map((f: any) => <tr key={f.id}>
+        <td><Link to={`/followups?month=${f.month}#f${f.id}`}>{f.month}</Link></td><td>{f.side === "client" ? "案件側" : "要員側"}</td><td>{f.owner_name}</td>
+        <td>{f.contacted_at ?? <span className="muted">期限 {f.contact_due}</span>}</td><td>{f.recorded_at ?? <span className="muted">期限 {f.record_due}</span>}</td>
+        <td>{f.duties}</td><td>{f.headcount_plan}</td><td>{f.phase}</td><td>{f.impression}</td>
+      </tr>)}</tbody></table></div>}
+    {tab === "docs" && <><UploadButton dealId={id} companyId={d.client_company_id} onDone={reload} /><DocumentList rows={data.documents} onChange={reload} /></>}
+  </Page>;
+}

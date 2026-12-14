@@ -1,0 +1,37 @@
+name = "ses-manager"
+main = "src/worker/index.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "./dist"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+binding = "ASSETS"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ses_db"
+# `npx wrangler d1 create ses_db` で表示された ID に置き換える
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "FILES"
+# `npx wrangler r2 bucket create ses-files` で作成
+bucket_name = "ses-files"
+
+# 毎日 9:00 JST（0:00 UTC）に期限アラートを送信・当月の月次行を自動作成
+[triggers]
+crons = ["0 0 * * *"]
+
+[vars]
+APP_NAME = "SES管理"
+# アラート・請求書メールの送信元（Resend で検証済みのドメインのアドレス）
+MAIL_FROM = ""
+# 公開 URL（メール内のリンク用）
+APP_URL = ""
+
+# シークレット（wrangler secret put で設定）:
+#   RESEND_API_KEY      … メール送信（任意）
+#   SLACK_WEBHOOK_URL   … Slack へのアラート通知（任意）
