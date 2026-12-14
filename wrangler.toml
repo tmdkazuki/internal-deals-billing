@@ -14,7 +14,7 @@ binding = "ASSETS"
 binding = "DB"
 database_name = "ses_db"
 # `npx wrangler d1 create ses_db` で表示された ID に置き換える
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "188440ae-f573-494f-80ea-a72ebab83494"
 migrations_dir = "migrations"
 
 [[r2_buckets]]
@@ -31,7 +31,7 @@ APP_NAME = "SES管理"
 # アラート・請求書メールの送信元（Resend で検証済みのドメインのアドレス）
 MAIL_FROM = ""
 # 公開 URL（メール内のリンク用）
-APP_URL = ""
+APP_URL = "https://ses-manager.k-tomoda-45a.workers.dev"
 
 # シークレット（wrangler secret put で設定）:
 #   RESEND_API_KEY      … メール送信（任意）
