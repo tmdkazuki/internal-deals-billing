@@ -190,9 +190,21 @@ r.get("/deals/:id", async (c) => {
   return c.json({ deal: stripIncentive(d), monthly, followups, documents });
 });
 
+/** メンバーは自分が案件担当か要員担当のどちらかでないといけない（外れると以後見えなくなるため） */
+function assertMemberOwns(c: Ctx, data: Record<string, unknown>, current?: Record<string, unknown>) {
+  const u = c.get("user");
+  if (u.role !== "member") return;
+  const so = "sales_owner_id" in data ? data.sales_owner_id : current?.sales_owner_id;
+  const ro = "resource_owner_id" in data ? data.resource_owner_id : current?.resource_owner_id;
+  if (!current && so == null && ro !== u.id) { data.sales_owner_id = u.id; return; }
+  if (Number(so) !== u.id && Number(ro) !== u.id)
+    throw new HttpError(400, "メンバーは自分を「案件担当（自社）」か「要員担当（自社）」にした案件だけ登録・変更できます");
+}
+
 r.post("/deals", async (c) => {
   const data = dealData(c, await c.req.json());
   if (!data.project_name) throw new HttpError(400, "案件名を入力してください");
+  assertMemberOwns(c, data);
   const id = await insert(c.env.DB, "deals", data);
   await audit(c, "deal.create", "deals", id);
   return c.json({ id });
@@ -200,8 +212,9 @@ r.post("/deals", async (c) => {
 
 r.put("/deals/:id", async (c) => {
   const id = idParam(c);
-  await assertDealAccess(c, id);
+  const cur = await assertDealAccess(c, id);
   const data = dealData(c, await c.req.json());
+  assertMemberOwns(c, data, cur);
   await update(c.env.DB, "deals", id, data);
   // 支援費・担当の変更は、未確定の月次・フォローにも反映
   if ("sales_owner_id" in data) await run(c.env.DB, "UPDATE followups SET owner_id = ? WHERE deal_id = ? AND side = 'client' AND recorded_at IS NULL", data.sales_owner_id, id);
@@ -220,8 +233,9 @@ r.post("/deals/:id/copy", async (c) => {
   return c.json({ id });
 });
 
-r.delete("/deals/:id", requireRole("executive"), async (c) => {
+r.delete("/deals/:id", async (c) => {
   const id = idParam(c);
+  await assertDealAccess(c, id); // メンバーは自分が担当の案件だけ
   const inv = await first<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM invoice_items WHERE deal_id = ?", id);
   if (inv && inv.n > 0) throw new HttpError(400, "請求書に載っている案件は削除できません（状態を「終了」にしてください）");
   await run(c.env.DB, "UPDATE hearings SET deal_id = NULL WHERE deal_id = ?", id);

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { calcProfit, nextRenewal, yen } from "../../shared/calc";
 import { DEAL_GROUPS } from "../fields";
-import { attempt, Badge, FieldForm, Link, Loading, Money, Page, STATUS_LABEL, navigate, useApi, useCan, useLocation, useLookups } from "../ui";
+import { attempt, Badge, FieldForm, Link, Loading, Money, Page, STATUS_LABEL, navigate, useApi, useCan, useLocation, useLookups, useMe } from "../ui";
 import { DocumentList, UploadButton } from "./Documents";
 
 export function DealList() {
@@ -12,7 +12,9 @@ export function DealList() {
   const [owner, setOwner] = useState("");
   const lk = useLookups();
   const { data, error } = useApi<any[]>(`/deals?status=${status}&owner=${owner}&q=${encodeURIComponent(q)}`);
+  const me = useMe();
   return <Page title="案件" sub="1行＝1要員×1案件（アサイン）" actions={<Link to="/deals/new" className="btn primary">＋案件</Link>}>
+    {me.role === "member" && <p className="note">メンバーは、自分が「案件担当（自社）」か「要員担当（自社）」の案件だけを表示・登録・編集・削除できます。</p>}
     <div className="filters">
       <input placeholder="案件名・会社・要員・管理IDで検索" value={q} onChange={(e) => setQ(e.target.value)} />
       <select value={status} onChange={(e) => setStatus(e.target.value)}><option value="">すべて</option><option value="planned">予定</option><option value="active">稼働中</option><option value="ended">終了</option></select>
@@ -36,8 +38,9 @@ export function DealList() {
 }
 
 export function DealEdit({ id }: { id?: number }) {
+  const me = useMe();
   const { data, error } = useApi<any>(id ? `/deals/${id}` : null);
-  const [v, setV] = useState<Record<string, any> | null>(id ? null : { status: "active", renewal_status: "未確認", client_pay_month_offset: 1, client_pay_day: 31, resource_pay_month_offset: 1, resource_pay_day: 31, support_fee_pay_offset: 1, support_fee_pay_dom: 31, price: 0, cost: 0, support_fee: 0, resource_company_id: null });
+  const [v, setV] = useState<Record<string, any> | null>(id ? null : { status: "active", renewal_status: "未確認", client_pay_month_offset: 1, client_pay_day: 31, resource_pay_month_offset: 1, resource_pay_day: 31, support_fee_pay_offset: 1, support_fee_pay_dom: 31, price: 0, cost: 0, support_fee: 0, resource_company_id: null, sales_owner_id: me.role === "member" ? me.id : null });
   const lk = useLookups();
   useEffect(() => { if (data) setV({ ...data.deal }); }, [data]);
   // 既存案件：要員から要員会社を割り出す（一度だけ）
@@ -82,7 +85,7 @@ export function DealDetail({ id }: { id: number }) {
     actions={<>
       <Link to={`/deals/${id}/edit`} className="btn primary">編集</Link>
       <button onClick={async () => { const r = await attempt(() => api.post(`/deals/${id}/copy`), "コピーしました（予定として作成）"); if (r) navigate(`/deals/${r.id}/edit`); }}>コピーして更新案件を作る</button>
-      {can("executive") && <button className="danger" onClick={async () => { if (confirm("この案件と月次・フォローの記録を削除します。よろしいですか？")) { const r = await attempt(() => api.del(`/deals/${id}`), "削除しました"); if (r) navigate("/deals"); } }}>削除</button>}
+      <button className="danger" onClick={async () => { if (confirm("この案件と月次・フォローの記録を削除します。よろしいですか？")) { const r = await attempt(() => api.del(`/deals/${id}`), "削除しました"); if (r) navigate("/deals"); } }}>削除</button>
     </>}>
     <div className="summary-grid">
       <div className="card"><h3>担当</h3><dl>

@@ -94,6 +94,35 @@ export function Settings() {
   </Page>;
 }
 
+/** 権限ごとにできること（サーバー側の制限と合わせる） */
+const PERMISSIONS: [string, Role][] = [
+  ["自分が担当の案件の閲覧・登録・編集・削除", "member"],
+  ["取引先・要員の登録・編集", "member"],
+  ["自分が担当の案件の月次（稼働時間など）・フォローの入力", "member"],
+  ["書類（契約書など）のアップロード", "member"],
+  ["他の人が担当の案件の閲覧・編集・削除", "manager"],
+  ["月次の金額の上書き", "manager"],
+  ["請求書の作成・発行・送付", "manager"],
+  ["インセンティブの閲覧", "manager"],
+  ["書類・取引先・要員の削除", "manager"],
+  ["インセンティブの設定（率・担当・支払月）", "executive"],
+  ["ユーザーの招待・権限変更・設定・操作ログ", "executive"],
+];
+
+function MyPermissions() {
+  const can = useCan();
+  const yes = PERMISSIONS.filter(([, r]) => can(r));
+  const no = PERMISSIONS.filter(([, r]) => !can(r));
+  return <section className="card narrow"><h2>あなたの権限でできること</h2>
+    <ul>{yes.map(([t]) => <li key={t}><span className="ok-text">○</span> {t}</li>)}</ul>
+    {no.length > 0 && <>
+      <h3 style={{ marginTop: 12 }}>まだできないこと</h3>
+      <ul>{no.map(([t, r]) => <li key={t}><span className="error-text">×</span> {t} <span className="muted small">（{r === "executive" ? "経営メンバーのみ" : `${ROLE_LABEL[r]}以上`}）</span></li>)}</ul>
+      <p className="note">必要な場合は、経営メンバーに権限の変更を依頼してください。</p>
+    </>}
+  </section>;
+}
+
 export function Account() {
   const me = useMe();
   const [f, setF] = useState({ current: "", next: "" });
@@ -107,6 +136,7 @@ export function Account() {
       </form>
       <p className="note">2段階認証の端末を変える場合は、経営メンバーに「2FAリセット」を依頼してください。</p>
     </section>
+    <MyPermissions />
   </Page>;
 }
 
