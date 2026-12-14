@@ -68,68 +68,73 @@ src/client/                画面
 test/                      計算・認証のテスト
 ```
 
-## セットアップ手順
+## まず手元・Claude Code で動かす
 
-### 1. 必要なもの
+```bash
+npm run setup     # 依存のインストール・ローカル DB 作成・ビルド
+npm run seed      # デモデータ（ユーザー3人・取引先・要員・案件・ヒアリング）
+npm run dev       # http://localhost:8787
+npm run totp      # 2段階認証の6桁コード（デモ用）
+```
 
-- Cloudflare アカウント（無料プランで動きます。R2 は支払い情報の登録が必要）
-- GitHub アカウント
-- Node.js 22
-- （任意）Resend アカウントと送信ドメイン：メール送信に使います
+| ログイン | 権限 |
+|---|---|
+| exec@example.com | 経営メンバー |
+| manager@example.com | マネージャー |
+| member@example.com | メンバー |
 
-### 2. Cloudflare にリソースを作る
+パスワードはすべて `DemoPassw0rd!`。2段階認証のコードは `npm run totp` で表示します（デモ専用の共通シークレット。本番では各自が認証アプリで QR を読み取ります）。
+
+- Claude Code では「アプリを起動して」「メンバーで請求書が見えないか確認して」のように頼めば、`CLAUDE.md` を読んで同じ手順で動かします。デスクトップ版ではプレビュー（`.claude/launch.json`）からも起動できます
+- 作り直したいとき: `npm run seed -- --reset`
+- テスト: `npm test`、型チェック: `npm run typecheck`
+- 毎朝の自動処理（月次行の作成・アラート）は、設定画面の「アラートを今すぐ送る」で手動実行できます
+
+## Cloudflare で動かす（本番）
+
+### 1. 用意するもの
+- Cloudflare アカウント（無料プランで可）。**R2 を使うため支払い方法の登録が必要**（無料枠内なら請求なし）
+- 手元の PC に Node.js 22 と git、このリポジトリの clone
+
+### 2. 初期構築（コマンド1つ）
 
 ```bash
 npm ci
-npx wrangler login
-npx wrangler d1 create ses_db          # 表示された database_id を wrangler.toml に貼る
-npx wrangler r2 bucket create ses-files
-npx wrangler d1 migrations apply ses_db --remote
+npm run cf:setup
 ```
 
-`wrangler.toml` の `APP_URL`（公開 URL）と `MAIL_FROM`（送信元アドレス）を設定します。
-
-### 3. シークレットを登録（任意）
+ブラウザで Cloudflare にログイン → D1 作成 → `wrangler.toml` に ID を記入 → R2 作成 → 本番 DB にテーブル作成 → デプロイ まで自動で行います。
+独自ドメインやメール送信元が決まっていれば、次のように指定できます。
 
 ```bash
-npx wrangler secret put RESEND_API_KEY      # メール送信
-npx wrangler secret put SLACK_WEBHOOK_URL   # Slack にアラートのまとめを送る
+npm run cf:setup -- --url https://ses.example.co.jp --from "SES管理 <noreply@example.co.jp>"
 ```
 
-### 4. デプロイ
+終わったら、書き換わった `wrangler.toml` をコミットして push してください（GitHub からの自動デプロイが同じ DB を使うため）。
 
-```bash
-npm run deploy
-```
+### 3. GitHub からの自動デプロイ
+リポジトリの Settings → Secrets and variables → Actions → New repository secret で登録します。
 
-表示された URL（`https://ses-manager.<アカウント>.workers.dev`）を開くと「初期設定」画面が出ます。
-最初の 1 人（経営メンバー）を登録し、認証アプリで QR を読み取って 2段階認証を設定します。
-その後「設定」で自社名・住所・登録番号・振込先・請求書送付の担当を入れ、「ユーザー・権限」からメンバーを招待します。
+| 名前 | 値 |
+|---|---|
+| `CLOUDFLARE_API_TOKEN` | Cloudflare → My Profile → API Tokens → Create Token →「Edit Cloudflare Workers」テンプレート → 権限に **Account / D1 / Edit** を追加して作成 |
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare ダッシュボードの Workers & Pages 画面右側の Account ID |
 
-### 5. GitHub 連携（自動デプロイ）
+以後 `main` に push すると、テスト → D1 マイグレーション → デプロイが自動で走ります。
 
-1. リポジトリの Settings → Secrets and variables → Actions に登録
-   - `CLOUDFLARE_API_TOKEN`：Cloudflare の「API トークン」→「Edit Cloudflare Workers」テンプレートに **D1 の編集** 権限を追加して作成
-   - `CLOUDFLARE_ACCOUNT_ID`：Cloudflare ダッシュボード右側に表示されるアカウント ID
-2. 以後、`main` に push（またはプルリクエストをマージ）すると、テスト → マイグレーション → デプロイが自動で走ります
-3. 変更はブランチ → プルリクエスト → CI が通ったらマージ、の流れを推奨します
+### 4. 初回ログイン
+表示された URL（`https://ses-manager.<アカウント>.workers.dev`）を開き、最初の経営メンバーを登録 → 認証アプリで QR を読み取って 2段階認証を設定。
+「設定」で自社名・住所・登録番号・振込先・請求書送付の担当を入力し、「ユーザー・権限」からメンバーを招待します。
+
+### 5. メール・Slack（任意）
+- メール（招待・パスワード再設定・期限アラート・請求書送付）：[Resend](https://resend.com) で送信ドメインを認証 → `npx wrangler secret put RESEND_API_KEY`、`wrangler.toml` の `MAIL_FROM` に送信元を設定
+- Slack にアラートのまとめ：Incoming Webhook の URL を `npx wrangler secret put SLACK_WEBHOOK_URL`
+- メール未設定でも、招待リンクは画面に表示されるので手渡しで運用できます
 
 ### 6. 独自ドメイン・Cloudflare Access（推奨）
-
-- Workers の設定 → ドメインとルート で `ses.example.co.jp` のような独自ドメインを割り当て、`APP_URL` をそのドメインに変更
-- Zero Trust → Access → アプリケーション で同じドメインを登録し、ポリシーを「メールアドレスの末尾が `@自社ドメイン`」にすると、社外の人はログイン画面にも到達できなくなります（アプリ側の 2段階認証と二重になります）
-
-## ローカル開発
-
-```bash
-npm ci
-npm run db:migrate:local
-npm run dev            # http://localhost:8787
-npm test               # 計算・認証のテスト
-npm run typecheck
-```
-
-Cron の動作確認：`npx wrangler dev --test-scheduled` で起動し、`curl "http://localhost:8787/__scheduled?cron=0+0+*+*+*"`。
+- Workers & Pages → ses-manager → Settings → Domains & Routes で独自ドメインを追加し、`wrangler.toml` の `APP_URL` をそのドメインに
+- Zero Trust → Access → Applications で同じドメインを登録し、ポリシーを「Emails ending in `@自社ドメイン`」にすると、社外の人はログイン画面にも到達できません
+- D1 は Cloudflare 側で自動バックアップ（Time Travel、30日）されます。復元: `npx wrangler d1 time-travel restore ses_db --timestamp <日時>`
 
 ## 元表からの移行
 
