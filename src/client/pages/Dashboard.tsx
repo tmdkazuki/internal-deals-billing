@@ -25,7 +25,7 @@ export default function Dashboard() {
       <div className="kpi"><span>要員原価</span><b>{yen(t.cost)}</b></div>
       <div className="kpi"><span>支援費・追加原価</span><b>{yen(t.supportFee)}</b></div>
       <div className="kpi accent"><span>全体の粗利</span><b>{yen(t.gross)}</b><small>粗利率 {t.sales ? ((t.gross / t.sales) * 100).toFixed(1) : "0.0"}%</small></div>
-      <div className="kpi"><span>インセン合計</span><b>{yen(t.incentive)}</b></div>
+      <div className="kpi"><span>要対応アラート</span><b>{counts.overdue + counts.today + counts.soon}件</b><small>うち期限超過 {counts.overdue}件</small></div>
       <div className="kpi"><span>稼働案件</span><b>{data.rows}件</b><small>未対応 {t.openTasks}件</small></div>
     </div>
 
@@ -63,16 +63,15 @@ export default function Dashboard() {
     </div>
 
     <section className="card">
-      <h2>担当ごとの配分粗利・インセン（{month}）</h2>
+      <h2>担当ごとの配分粗利（{month}）</h2>
       <p className="note">案件側と要員側の自社担当で粗利を半分ずつ計上しています。同じ人が両方を担当する案件は全額がその人に入ります。</p>
       <div className="table-wrap"><table>
-        <thead><tr><th>担当</th><th className="r">案件側 粗利</th><th className="r">要員側 粗利</th><th className="r">配分粗利 計</th><th className="r">案件側 インセン</th><th className="r">要員側 インセン</th><th className="r">インセン 計</th><th className="r">要対応アラート</th></tr></thead>
+        <thead><tr><th>担当</th><th className="r">案件側 粗利</th><th className="r">要員側 粗利</th><th className="r">配分粗利 計</th><th className="r">担当案件数</th><th className="r">要対応アラート</th></tr></thead>
         <tbody>{data.owners.map((o: any) => <tr key={String(o.userId)}>
           <td>{o.name}</td><td className="r"><Money v={o.salesProfit} sign /></td><td className="r"><Money v={o.resourceProfit} sign /></td>
-          <td className="r b"><Money v={o.profit} sign /></td><td className="r"><Money v={o.salesIncentive} /></td><td className="r"><Money v={o.resourceIncentive} /></td>
-          <td className="r b"><Money v={o.incentive} /></td><td className="r">{o.openAlerts || ""}</td>
+          <td className="r b"><Money v={o.profit} sign /></td><td className="r">{o.deals}</td><td className="r">{o.openAlerts || ""}</td>
         </tr>)}</tbody>
-        <tfoot><tr><td>合計</td><td /><td /><td className="r b"><Money v={data.allocated} /></td><td /><td /><td className="r b"><Money v={t.incentive} /></td><td className="r">{data.unassignedOpen ? `未割当 ${data.unassignedOpen}` : ""}</td></tr></tfoot>
+        <tfoot><tr><td>合計</td><td /><td /><td className="r b"><Money v={data.allocated} /></td><td /><td className="r">{data.unassignedOpen ? `未割当 ${data.unassignedOpen}` : ""}</td></tr></tfoot>
       </table></div>
       <p className={data.consistent ? "ok-text" : "error-text"}>配分整合：{data.consistent ? "OK（全体の粗利と配分合計が一致）" : `不一致（全体 ${yen(data.grossTotal)} / 配分 ${yen(data.allocated)}）`}</p>
       {can("manager") && <p><a href={`/api/monthly/export?month=${month}`}>この月の元表形式 CSV をダウンロード</a></p>}

@@ -8,7 +8,7 @@ import { sendMail, sendSlack } from "./mail";
 export type AlertLevel = "overdue" | "today" | "soon" | "info";
 export interface Alert {
   level: AlertLevel;
-  category: "経理" | "フォロー" | "契約" | "請求" | "ヒアリング" | "データ";
+  category: "経理" | "フォロー" | "契約" | "請求" | "データ";
   title: string;
   detail?: string;
   due?: string | null;
@@ -146,17 +146,6 @@ export async function collectAlerts(env: Env, user?: SessionUser, now = new Date
     for (const i of inv) {
       out.push({ level: i.due_date < today ? "overdue" : "today", category: "請求", title: `入金確認：${i.number}（${yen(i.total)}）`, detail: i.company_name, due: i.due_date, ownerIds: [billingUser], link: `/invoices/${i.id}` });
     }
-  }
-
-  // ---- ヒアリングの次アクション ----
-  const hs = await all<any>(
-    env.DB,
-    `SELECT * FROM hearings WHERE next_action_date IS NOT NULL AND status NOT IN ('成約','見送り') ${user && user.role === "member" ? "AND owner_id = ?" : ""}`,
-    ...(user && user.role === "member" ? [user.id] : []),
-  );
-  for (const h of hs) {
-    const lv = levelOf(h.next_action_date, today, soon);
-    if (lv) out.push({ level: lv, category: "ヒアリング", title: `次アクション：${h.next_action ?? ""}`, detail: h.title, due: h.next_action_date, ownerIds: [h.owner_id], link: `/hearings/${h.id}` });
   }
 
   const rank: Record<AlertLevel, number> = { overdue: 0, today: 1, soon: 2, info: 3 };

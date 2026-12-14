@@ -23,7 +23,6 @@ const EDIT_GROUPS: FieldGroup[] = [
     { key: "cost_amount", label: "要員原価（上書き）", type: "yen", minRole: "manager", hint: "空欄なら自動計算" },
     { key: "support_fee", label: "支援費（上書き）", type: "yen", minRole: "manager", hint: "空欄なら案件の支援費" },
     { key: "extra_cost", label: "追加原価", type: "yen", minRole: "manager" },
-    { key: "incentive_pay_month", label: "報酬支払月（予定・調整）", type: "month", minRole: "manager" },
   ] },
   { title: "経理（日付＝完了日）", fields: [
     { key: "report_received_at", label: "作業報告書受領（要員側→弊社）", type: "date" },
@@ -69,8 +68,8 @@ export default function Monthly() {
         <thead><tr>
           <th>案件会社／案件名</th><th>要員（所属）</th><th>担当 案件/要員</th><th className="r">稼働h</th>
           <th className="r">売上</th><th className="r">原価</th><th className="r">支援費等</th><th className="r">粗利</th>
-          <th className="r">案件側インセン</th><th className="r">要員側インセン</th>
-          <th>報告書受領</th><th>報告書送付</th><th>BP請求受領</th><th>請求書送付</th><th>報酬支払月</th><th>確認</th><th>未対応</th><th></th>
+          <th className="r">案件側粗利</th><th className="r">要員側粗利</th>
+          <th>報告書受領</th><th>報告書送付</th><th>BP請求受領</th><th>請求書送付</th><th>確認</th><th>未対応</th><th></th>
         </tr></thead>
         <tbody>{rows.map((r: any) => <tr key={r.id} id={`m${r.id}`} className={r.open_tasks.length ? "" : "complete"}>
           <td><small className="muted">{r.client_name}</small><br /><Link to={`/deals/${r.deal_id}`}>{r.project_name}</Link></td>
@@ -82,26 +81,25 @@ export default function Monthly() {
           <td className="r"><Money v={r.calc_cost} />{r.cost_amount != null && <sup title="手入力">*</sup>}</td>
           <td className="r"><Money v={r.calc_support_fee + (r.extra_cost || 0)} /></td>
           <td className="r b"><Money v={r.profit.grossProfit} sign /></td>
-          <td className="r"><Money v={r.profit.salesIncentive} /></td><td className="r"><Money v={r.profit.resourceIncentive} /></td>
+          <td className="r"><Money v={r.profit.salesSideProfit} sign /></td><td className="r"><Money v={r.profit.resourceSideProfit} sign /></td>
           <td><DoneCell done={r.report_received_at} due={r.report_received_due} onChange={(v) => patch(r.id, { report_received_at: v })} /></td>
           <td><DoneCell na={!r.report_send_required} done={r.report_sent_at} due={r.report_sent_due} onChange={(v) => patch(r.id, { report_sent_at: v })} /></td>
           <td><DoneCell na={!r.bp_name} done={r.bp_invoice_received_at} due={r.bp_invoice_due} onChange={(v) => patch(r.id, { bp_invoice_received_at: v })} /></td>
           <td>{r.invoice_id && can("manager") ? <Link to={`/invoices/${r.invoice_id}`}>{r.client_invoice_sent_at ? `送付 ${r.client_invoice_sent_at.slice(5)}` : "請求書あり"}</Link>
             : <DoneCell done={r.client_invoice_sent_at} due={r.client_invoice_due} onChange={(v) => patch(r.id, { client_invoice_sent_at: v })} />}</td>
-          <td className="small">{r.incentive_pay_month}</td>
           <td><input type="checkbox" checked={!!r.confirmed} onChange={(e) => patch(r.id, { confirmed: e.target.checked })} aria-label="入力確認" /></td>
           <td className="small">{r.open_tasks.length ? <span className="error-text" title={r.open_tasks.join("・")}>{r.open_tasks.length}件</span> : "—"}</td>
           <td><button className="sm" onClick={() => setEdit(r)}>詳細</button></td>
         </tr>)}</tbody>
         <tfoot><tr><td colSpan={4}>合計</td><td className="r"><Money v={sum((r) => r.calc_sales)} /></td><td className="r"><Money v={sum((r) => r.calc_cost)} /></td>
           <td className="r"><Money v={sum((r) => r.calc_support_fee + (r.extra_cost || 0))} /></td><td className="r b"><Money v={sum((r) => r.profit.grossProfit)} /></td>
-          <td className="r"><Money v={sum((r) => r.profit.salesIncentive)} /></td><td className="r"><Money v={sum((r) => r.profit.resourceIncentive)} /></td><td colSpan={8} /></tr></tfoot>
+          <td className="r"><Money v={sum((r) => r.profit.salesSideProfit)} /></td><td className="r"><Money v={sum((r) => r.profit.resourceSideProfit)} /></td><td colSpan={7} /></tr></tfoot>
       </table>{!data.rows.length && <p className="muted pad">この月の月次行はまだありません。「月次行を作成」を押すと、稼働中の案件から作成します（毎日の自動処理でも作成されます）。</p>}</div>
     </>}
     {edit && <Modal title={`${edit.project_name}／${edit.engineer_name ?? ""}（${edit.month}）`} onClose={() => setEdit(null)} wide>
       <div className="preview-bar">
         <span>売上 {yen(edit.calc_sales)}</span><span>原価 {yen(edit.calc_cost)}</span><span>粗利 {yen(edit.profit.grossProfit)}</span>
-        <span>案件側 {yen(edit.profit.salesSideProfit)}→{yen(edit.profit.salesIncentive)}</span><span>要員側 {yen(edit.profit.resourceSideProfit)}→{yen(edit.profit.resourceIncentive)}</span>
+        <span>案件側粗利 {yen(edit.profit.salesSideProfit)}</span><span>要員側粗利 {yen(edit.profit.resourceSideProfit)}</span>
       </div>
       <FieldForm groups={EDIT_GROUPS} value={edit} onChange={setEdit} />
       <div className="form-foot"><button onClick={() => setEdit(null)}>閉じる</button><button className="primary" onClick={async () => {

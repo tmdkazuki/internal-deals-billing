@@ -5,7 +5,7 @@ import { invoiceHtml, type InvoiceView } from "../../shared/invoiceHtml";
 import { all, audit, first, getSettings, insert, pick, run, update } from "../db";
 import { HttpError, type AppEnv, type Ctx } from "../env";
 import { sendMail } from "../mail";
-import { aggregateByOwner, computeMonthly, dealScope, ensureMonth, loadMonthly, MONTHLY_SELECT, type MonthlyRow } from "../monthly";
+import { aggregateByOwner, computeMonthly, dealScope, ensureMonth, loadMonthly, MONTHLY_SELECT, stripIncentive, type MonthlyRow } from "../monthly";
 import { collectAlerts, runDaily } from "../alerts";
 import { requireRole, } from "../auth";
 import { assertDealAccess } from "./core";
@@ -30,15 +30,16 @@ r.post("/monthly/ensure", async (c) => {
 r.get("/monthly", async (c) => {
   const month = monthQ(c);
   const rows = await loadMonthly(c.env, c.get("user"), month);
-  return c.json({ month, rows, summary: aggregateByOwner(rows) });
+  const agg = aggregateByOwner(rows);
+  return c.json({ month, rows: rows.map(stripIncentive), summary: { consistent: agg.consistent, grossTotal: agg.grossTotal, allocated: agg.allocated } });
 });
 
 const MONTHLY_FIELDS = [
-  "work_hours", "sales_amount", "cost_amount", "extra_cost", "support_fee", "incentive_pay_month",
+  "work_hours", "sales_amount", "cost_amount", "extra_cost", "support_fee",
   "report_received_at", "report_received_due", "report_sent_at", "report_sent_due",
   "bp_invoice_received_at", "bp_invoice_due", "client_invoice_sent_at", "client_invoice_due", "confirmed", "notes",
 ] as const;
-const FINANCE_FIELDS = ["sales_amount", "cost_amount", "extra_cost", "support_fee", "incentive_pay_month"];
+const FINANCE_FIELDS = ["sales_amount", "cost_amount", "extra_cost", "support_fee"];
 
 r.patch("/monthly/:id", async (c) => {
   const m = await first<{ deal_id: number }>(c.env.DB, "SELECT deal_id FROM monthly WHERE id = ?", idParam(c));
@@ -51,27 +52,22 @@ r.patch("/monthly/:id", async (c) => {
   await update(c.env.DB, "monthly", idParam(c), data);
   await audit(c, "monthly.update", "monthly", idParam(c), data);
   const row = await first<MonthlyRow>(c.env.DB, `${MONTHLY_SELECT} WHERE m.id = ?`, idParam(c));
-  return c.json(computeMonthly(row!));
+  return c.json(stripIncentive(computeMonthly(row!)));
 });
 
 /** 元表に近い1行1案件の CSV（Excel で開ける BOM 付き） */
 r.get("/monthly/export", async (c) => {
   const month = monthQ(c);
   const rows = await loadMonthly(c.env, c.get("user"), month);
-  const users = new Map((await all<{ id: number; name: string }>(c.env.DB, "SELECT id, name FROM users")).map((u) => [u.id, u.name]));
-  const un = (id: number | null) => (id ? users.get(id) ?? "" : "");
   const head = ["対象月", "管理ID", "案件会社", "案件担当者", "案件名", "要員所属", "要員担当者", "要員名", "案件担当（自社）", "要員担当（自社）", "共同",
     "稼働時間", "売上", "要員原価", "支援費金額", "支援費支払先", "支払日", "追加原価", "全体の粗利", "案件側粗利", "要員側粗利",
-    "案件側インセン担当", "率", "案件側インセン金額", "要員側インセン担当", "率", "要員側インセン金額", "報酬支払月",
     "作業報告書受領", "受領期限", "作業報告書送付", "送付期限", "BP請求書受領", "受領期限", "請求書送付", "送付期限", "未対応数", "残作業"];
   const lines = [head];
   for (const x of rows) {
-    const [s, rs] = x.profit.byOwner;
     lines.push([x.month, x.code ?? "", x.client_name ?? "", x.client_contact ?? "", x.project_name, x.bp_name ?? "自社", x.resource_contact ?? "", x.engineer_name ?? "",
       x.sales_owner_name ?? "", x.resource_owner_name ?? "", x.co_owner ?? "",
-      x.work_hours ?? "", x.calc_sales, x.calc_cost, x.calc_support_fee, x.support_fee_payee ?? "", x.support_fee_pay_day ?? "", x.extra_cost,
+      x.work_hours ?? "", x.calc_sales, x.calc_cost, x.calc_support_fee, x.support_fee_payee ?? "", x.calc_support_fee ? paymentDate(x.month, x.support_fee_pay_offset, x.support_fee_pay_dom) : "", x.extra_cost,
       x.profit.grossProfit, x.profit.salesSideProfit, x.profit.resourceSideProfit,
-      un(s.incentiveOwnerId), x.sales_incentive_rate, s.incentive, un(rs.incentiveOwnerId), x.resource_incentive_rate, rs.incentive, x.incentive_pay_month ?? "",
       x.report_received_at ?? "", x.report_received_due ?? "", x.report_sent_at ?? (x.report_send_required ? "" : "不要"), x.report_sent_due ?? "",
       x.bp_invoice_received_at ?? "", x.bp_invoice_due ?? "", x.client_invoice_sent_at ?? "", x.client_invoice_due ?? "",
       x.open_tasks.length, x.open_tasks.join("・")].map(String));
@@ -368,9 +364,9 @@ r.get("/dashboard", async (c) => {
   const rows = await loadMonthly(c.env, user, month);
   const totals = rows.reduce((t, x) => ({
     sales: t.sales + x.calc_sales, cost: t.cost + x.calc_cost, supportFee: t.supportFee + x.calc_support_fee + (x.extra_cost || 0),
-    gross: t.gross + x.profit.grossProfit, incentive: t.incentive + x.profit.salesIncentive + x.profit.resourceIncentive,
+    gross: t.gross + x.profit.grossProfit,
     openTasks: t.openTasks + x.open_tasks.length,
-  }), { sales: 0, cost: 0, supportFee: 0, gross: 0, incentive: 0, openTasks: 0 });
+  }), { sales: 0, cost: 0, supportFee: 0, gross: 0, openTasks: 0 });
   // 直近6ヶ月の推移
   const trend = [];
   for (let i = 5; i >= 0; i--) {
@@ -385,36 +381,11 @@ r.get("/dashboard", async (c) => {
   for (const a of alerts) if (a.level !== "info") for (const o of new Set(a.ownerIds)) openByOwner.set(String(o ?? "none"), (openByOwner.get(String(o ?? "none")) ?? 0) + 1);
   return c.json({
     month, rows: rows.length, totals, trend, alerts,
-    owners: agg.owners.map((o) => ({ ...o, name: users.find((u) => u.id === o.userId)?.name ?? "担当未割当", openAlerts: openByOwner.get(String(o.userId ?? "none")) ?? 0 })),
+    owners: agg.owners.map((o) => ({ userId: o.userId, profit: o.profit, salesProfit: o.salesProfit, resourceProfit: o.resourceProfit, deals: o.deals, name: users.find((u) => u.id === o.userId)?.name ?? "担当未割当", openAlerts: openByOwner.get(String(o.userId ?? "none")) ?? 0 })),
     consistent: agg.consistent, grossTotal: agg.grossTotal, allocated: agg.allocated,
     unassignedOpen: openByOwner.get("none") ?? 0,
     missingMonth: rows.length === 0,
   });
-});
-
-/** インセン集計：basis=pay なら報酬支払月で、target なら対象月で集計 */
-r.get("/reports/incentives", async (c) => {
-  const user = c.get("user");
-  const from = c.req.query("from") || addMonths(currentMonthJST(), -5);
-  const to = c.req.query("to") || currentMonthJST();
-  const basis = c.req.query("basis") === "target" ? "target" : "pay";
-  const scope = dealScope(user);
-  const col = basis === "pay" ? "COALESCE(m.incentive_pay_month, m.month)" : "m.month";
-  const rows = (await all<MonthlyRow>(c.env.DB, `${MONTHLY_SELECT} WHERE ${col} BETWEEN ? AND ? AND ${scope.sql} ORDER BY m.month`, from, to, ...scope.params)).map(computeMonthly);
-  const users = await all<{ id: number; name: string }>(c.env.DB, "SELECT id, name FROM users");
-  const name = (id: number | null) => users.find((u) => u.id === id)?.name ?? "担当未割当";
-  const lines: any[] = [];
-  for (const x of rows) {
-    const key = basis === "pay" ? x.incentive_pay_month ?? x.month : x.month;
-    for (const o of x.profit.byOwner) {
-      const sideLabel = o.side === "sales" ? "案件側" : "要員側";
-      const rate = o.side === "sales" ? x.sales_incentive_rate : x.resource_incentive_rate;
-      lines.push({ month: key, target_month: x.month, user_id: o.ownerId, user_name: name(o.ownerId), incentive_user_id: o.incentiveOwnerId, incentive_user_name: name(o.incentiveOwnerId), side: sideLabel,
-        deal_id: x.deal_id, project_name: x.project_name, engineer_name: x.engineer_name, client_name: x.client_name, gross: x.profit.grossProfit, profit: o.profit, rate, incentive: o.incentive });
-    }
-  }
-  const visible = user.role === "member" ? lines.filter((l) => l.user_id === user.id || l.incentive_user_id === user.id) : lines;
-  return c.json({ from, to, basis, lines: visible });
 });
 
 export default r;

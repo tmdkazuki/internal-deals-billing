@@ -196,3 +196,10 @@ dt { color: var(--muted); } dd { margin: 0; }
   .kpis { grid-template-columns: repeat(2, 1fr); }
 }
 @media print { aside, .menu-btn, .page-head .actions { display: none; } main { padding: 0; } }
+.inline-create { display: flex; gap: 4px; align-items: center; }
+.inline-create input { flex: 1; }
+.pct-input input { width: 80px; text-align: right; padding: 4px 6px; }
+.bulk-bar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; background: #f3f7fd; border: 1px solid #d5e1f3; border-radius: var(--radius); padding: 8px 12px; margin-bottom: 10px; }
+.bulk-bar label { display: inline-flex; gap: 6px; align-items: center; }
+input.w-month { width: 140px; padding: 3px 6px; }
+tr.muted td { color: var(--muted); }

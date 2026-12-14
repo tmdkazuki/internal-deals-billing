@@ -8,8 +8,8 @@ import { atLeast } from "../shared/calc";
 export function dealScope(user: SessionUser, alias = "d"): { sql: string; params: unknown[] } {
   if (atLeast(user.role, "manager")) return { sql: "1=1", params: [] };
   return {
-    sql: `(${alias}.sales_owner_id = ? OR ${alias}.resource_owner_id = ? OR ${alias}.sales_incentive_owner_id = ? OR ${alias}.resource_incentive_owner_id = ?)`,
-    params: [user.id, user.id, user.id, user.id],
+    sql: `(${alias}.sales_owner_id = ? OR ${alias}.resource_owner_id = ?)`,
+    params: [user.id, user.id],
   };
 }
 
@@ -78,7 +78,8 @@ export interface MonthlyRow {
   sales_incentive_owner_id: number | null; resource_incentive_owner_id: number | null;
   sales_owner_name: string | null; resource_owner_name: string | null;
   price: number; cost: number; deal_support_fee: number; support_fee_payee: string | null; support_fee_pay_day: string | null;
-  sales_incentive_rate: number; resource_incentive_rate: number;
+  sales_incentive_rate: number; resource_incentive_rate: number; // 実効の率（案件の上書き → 個人 → 既定）
+  support_fee_pay_offset: number; support_fee_pay_dom: number;
   c_settle_lower: number | null; c_settle_upper: number | null; c_under_rate: number | null; c_over_rate: number | null;
   r_settle_lower: number | null; r_settle_upper: number | null; r_under_rate: number | null; r_over_rate: number | null;
   report_send_required: number; co_owner: string | null;
@@ -97,7 +98,11 @@ export const MONTHLY_SELECT = `
     d.sales_owner_id, d.resource_owner_id, d.sales_incentive_owner_id, d.resource_incentive_owner_id,
     su.name AS sales_owner_name, ru.name AS resource_owner_name,
     d.price, d.cost, d.support_fee AS deal_support_fee, d.support_fee_payee, d.support_fee_pay_day,
-    d.sales_incentive_rate, d.resource_incentive_rate,
+    COALESCE(d.sales_incentive_rate_override, siu.incentive_sales_rate,
+      (SELECT CAST(value AS REAL) FROM settings WHERE key = 'default_sales_incentive_rate'), 0) AS sales_incentive_rate,
+    COALESCE(d.resource_incentive_rate_override, riu.incentive_resource_rate,
+      (SELECT CAST(value AS REAL) FROM settings WHERE key = 'default_resource_incentive_rate'), 0) AS resource_incentive_rate,
+    d.support_fee_pay_offset, d.support_fee_pay_dom,
     d.c_settle_lower, d.c_settle_upper, d.c_under_rate, d.c_over_rate,
     d.r_settle_lower, d.r_settle_upper, d.r_under_rate, d.r_over_rate,
     d.report_send_required, d.co_owner,
@@ -108,7 +113,9 @@ export const MONTHLY_SELECT = `
   LEFT JOIN engineers e ON e.id = d.engineer_id
   LEFT JOIN companies bp ON bp.id = e.company_id
   LEFT JOIN users su ON su.id = d.sales_owner_id
-  LEFT JOIN users ru ON ru.id = d.resource_owner_id`;
+  LEFT JOIN users ru ON ru.id = d.resource_owner_id
+  LEFT JOIN users siu ON siu.id = COALESCE(d.sales_incentive_owner_id, d.sales_owner_id)
+  LEFT JOIN users riu ON riu.id = COALESCE(d.resource_incentive_owner_id, d.resource_owner_id)`;
 
 export function computeMonthly(r: MonthlyRow): MonthlyComputed {
   const sales = r.sales_amount ?? settle({ base: r.price, lower: r.c_settle_lower, upper: r.c_settle_upper, underRate: r.c_under_rate, overRate: r.c_over_rate }, r.work_hours);
@@ -164,4 +171,16 @@ export function aggregateByOwner(rows: MonthlyComputed[]) {
     for (const k of touched) map.get(k)!.deals++;
   }
   return { owners: [...map.values()], grossTotal, allocated, consistent: grossTotal === allocated };
+}
+
+/** インセン関連の値を外す（インセンティブ画面以外の API で返さないため） */
+export function stripIncentive<T extends Record<string, any>>(row: T): T {
+  const r: any = { ...row };
+  for (const k of ["sales_incentive_owner_id", "resource_incentive_owner_id", "sales_incentive_rate", "resource_incentive_rate",
+    "sales_incentive_rate_override", "resource_incentive_rate_override", "incentive_pay_lag", "incentive_pay_month"]) delete r[k];
+  if (r.profit) {
+    r.profit = { grossProfit: r.profit.grossProfit, salesSideProfit: r.profit.salesSideProfit, resourceSideProfit: r.profit.resourceSideProfit,
+      byOwner: r.profit.byOwner.map((o: any) => ({ ownerId: o.ownerId, side: o.side, profit: o.profit })) };
+  }
+  return r;
 }

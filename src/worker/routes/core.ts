@@ -4,8 +4,8 @@ import { atLeast, currentMonthJST } from "../../shared/calc";
 import { randomToken, sha256 } from "../crypto";
 import { all, audit, first, getSettings, insert, pick, run, update } from "../db";
 import { HttpError, type AppEnv, type Ctx } from "../env";
-import { mailEnabled, sendMail } from "../mail";
-import { computeMonthly, dealScope, MONTHLY_SELECT, type MonthlyRow } from "../monthly";
+import { mailEnabled, sendMail, sendMailDetailed } from "../mail";
+import { computeMonthly, dealScope, MONTHLY_SELECT, stripIncentive, type MonthlyRow } from "../monthly";
 import { requireRole } from "../auth";
 
 const r = new Hono<AppEnv>();
@@ -119,8 +119,7 @@ r.delete("/engineers/:id", requireRole("manager"), async (c) => {
 export const DEAL_FIELDS = [
   "code", "status", "project_name", "client_company_id", "client_contact", "engineer_id", "resource_contact",
   "sales_owner_id", "resource_owner_id", "co_owner", "commercial_flow",
-  "price", "cost", "support_fee", "support_fee_payee", "support_fee_pay_day",
-  "sales_incentive_owner_id", "sales_incentive_rate", "resource_incentive_owner_id", "resource_incentive_rate", "incentive_pay_lag",
+  "price", "cost", "support_fee", "support_fee_payee", "support_fee_pay_offset", "support_fee_pay_dom",
   "c_settle_lower", "c_settle_upper", "c_under_rate", "c_over_rate",
   "r_settle_lower", "r_settle_upper", "r_under_rate", "r_over_rate",
   "client_pay_month_offset", "client_pay_day", "resource_pay_month_offset", "resource_pay_day",
@@ -129,17 +128,16 @@ export const DEAL_FIELDS = [
   "renewal_status", "contract_docs_due", "submit_rules", "report_send_required", "report_send_condition", "other_conditions",
   "source_ref", "notes",
 ] as const;
-/** インセンの担当・率はマネージャー以上だけが変更できる */
-const INCENTIVE_FIELDS = ["sales_incentive_owner_id", "sales_incentive_rate", "resource_incentive_owner_id", "resource_incentive_rate"];
+/** インセン関連（インセンティブ画面から経営メンバーのみ変更） */
+export const DEAL_INCENTIVE_FIELDS = ["sales_incentive_owner_id", "sales_incentive_rate_override", "resource_incentive_owner_id", "resource_incentive_rate_override", "incentive_pay_lag"] as const;
 const NOT_NULL_DEFAULTS: Record<string, unknown> = {
-  price: 0, cost: 0, support_fee: 0, sales_incentive_rate: 0, resource_incentive_rate: 0, incentive_pay_lag: 1,
+  price: 0, cost: 0, support_fee: 0, support_fee_pay_offset: 1, support_fee_pay_dom: 31,
   client_pay_month_offset: 1, client_pay_day: 31, resource_pay_month_offset: 1, resource_pay_day: 31,
   renewal_status: "未確認", report_send_required: 0, status: "active",
 };
 
 function dealData(c: Ctx, body: any) {
   const data = pick(body, DEAL_FIELDS);
-  if (!atLeast(c.get("user").role, "manager")) for (const k of INCENTIVE_FIELDS) delete data[k];
   for (const [k, v] of Object.entries(NOT_NULL_DEFAULTS)) if (k in data && data[k] == null) data[k] = v;
   return data;
 }
@@ -181,16 +179,15 @@ r.get("/deals", async (c) => {
      WHERE ${where.join(" AND ")}
      ORDER BY CASE d.status WHEN 'active' THEN 0 WHEN 'planned' THEN 1 ELSE 2 END, c.name, d.project_name`,
     month, ...params);
-  return c.json(rows);
+  return c.json(rows.map(stripIncentive));
 });
 
 r.get("/deals/:id", async (c) => {
   const d = await assertDealAccess(c, idParam(c));
-  const monthly = (await all<MonthlyRow>(c.env.DB, `${MONTHLY_SELECT} WHERE m.deal_id = ? ORDER BY m.month DESC`, d.id)).map(computeMonthly);
+  const monthly = (await all<MonthlyRow>(c.env.DB, `${MONTHLY_SELECT} WHERE m.deal_id = ? ORDER BY m.month DESC`, d.id)).map(computeMonthly).map(stripIncentive);
   const followups = await all(c.env.DB, "SELECT f.*, u.name AS owner_name FROM followups f LEFT JOIN users u ON u.id = f.owner_id WHERE f.deal_id = ? ORDER BY f.month DESC, f.side", d.id);
   const documents = await all(c.env.DB, "SELECT id, doc_type, side, status, signed_date, valid_from, valid_to, filename, size, notes, created_at FROM documents WHERE deal_id = ? OR (deal_id IS NULL AND company_id IN (?, (SELECT company_id FROM engineers WHERE id = ?))) ORDER BY created_at DESC", d.id, d.client_company_id, d.engineer_id);
-  const hearing = await first(c.env.DB, "SELECT id, title FROM hearings WHERE deal_id = ?", d.id);
-  return c.json({ deal: d, monthly, followups, documents, hearing });
+  return c.json({ deal: stripIncentive(d), monthly, followups, documents });
 });
 
 r.post("/deals", async (c) => {
@@ -216,7 +213,7 @@ r.put("/deals/:id", async (c) => {
 r.post("/deals/:id/copy", async (c) => {
   const d = await assertDealAccess(c, idParam(c));
   const data: Record<string, unknown> = {};
-  for (const k of DEAL_FIELDS) data[k] = d[k];
+  for (const k of [...DEAL_FIELDS, ...DEAL_INCENTIVE_FIELDS]) data[k] = d[k];
   Object.assign(data, { project_name: `${d.project_name}（コピー）`, status: "planned", client_order_received_at: null, resource_order_sent_at: null, source_ref: null });
   const id = await insert(c.env.DB, "deals", data);
   await audit(c, "deal.copy", "deals", id, { from: d.id });
@@ -233,71 +230,19 @@ r.delete("/deals/:id", requireRole("executive"), async (c) => {
   return c.json({ ok: true });
 });
 
-// ---------------- ヒアリング ----------------
-const HEARING_FIELDS = [
-  "kind", "status", "title", "company_id", "company_name", "contact", "owner_id", "background", "description",
-  "skills_required", "skills_nice", "headcount", "start_date", "period", "location", "remote", "price_min", "price_max",
-  "settlement", "payment_site", "commercial_flow", "interviews", "restrictions", "decision_maker", "competitors",
-  "budget_kpi", "next_action", "next_action_date", "notes",
-] as const;
-
-r.get("/hearings", async (c) => {
-  const member = c.get("user").role === "member";
-  return c.json(await all(c.env.DB,
-    `SELECT h.*, u.name AS owner_name, COALESCE(c.name, h.company_name) AS company_label FROM hearings h
-       LEFT JOIN users u ON u.id = h.owner_id LEFT JOIN companies c ON c.id = h.company_id
-      ${member ? "WHERE h.owner_id = ?" : ""} ORDER BY h.updated_at DESC`, ...(member ? [c.get("user").id] : [])));
-});
-async function getHearing(c: Ctx) {
-  const h = await first<any>(c.env.DB, "SELECT * FROM hearings WHERE id = ?", idParam(c));
-  if (!h) throw new HttpError(404, "見つかりません");
-  if (c.get("user").role === "member" && h.owner_id !== c.get("user").id) throw new HttpError(403, "担当者のみ閲覧できます");
-  return h;
-}
-r.get("/hearings/:id", async (c) => c.json(await getHearing(c)));
-r.post("/hearings", async (c) => {
-  const data = pick(await c.req.json(), HEARING_FIELDS);
-  if (!data.title) throw new HttpError(400, "件名を入力してください");
-  data.owner_id ??= c.get("user").id;
-  const id = await insert(c.env.DB, "hearings", data);
-  await audit(c, "hearing.create", "hearings", id);
-  return c.json({ id });
-});
-r.put("/hearings/:id", async (c) => {
-  await getHearing(c);
-  await update(c.env.DB, "hearings", idParam(c), pick(await c.req.json(), HEARING_FIELDS));
-  return c.json({ ok: true });
-});
-r.delete("/hearings/:id", requireRole("manager"), async (c) => {
-  await run(c.env.DB, "DELETE FROM hearings WHERE id = ?", idParam(c));
-  return c.json({ ok: true });
-});
-/** ヒアリング → 案件化（取引先が未登録なら作る） */
-r.post("/hearings/:id/convert", async (c) => {
-  const h = await getHearing(c);
-  if (h.deal_id) return c.json({ id: h.deal_id });
-  let companyId = h.company_id;
-  if (!companyId && h.company_name) {
-    const ex = await first<{ id: number }>(c.env.DB, "SELECT id FROM companies WHERE name = ?", h.company_name);
-    companyId = ex?.id ?? (await insert(c.env.DB, "companies", { name: h.company_name, kind: h.kind === "engineer" ? "bp" : "client" }));
-  }
-  const notes = [
-    h.description && `【業務内容】${h.description}`, h.skills_required && `【必須スキル】${h.skills_required}`,
-    h.restrictions && `【制約】${h.restrictions}`, h.notes,
-  ].filter(Boolean).join("\n");
-  const id = await insert(c.env.DB, "deals", {
-    project_name: h.title, status: "planned", client_company_id: h.kind === "project" ? companyId : null,
-    client_contact: h.contact, sales_owner_id: h.owner_id, commercial_flow: h.commercial_flow,
-    price: h.price_max ?? h.price_min ?? 0, client_contract_start: h.start_date, notes,
-    other_conditions: [h.settlement && `精算：${h.settlement}`, h.payment_site && `支払サイト：${h.payment_site}`].filter(Boolean).join(" / ") || null,
-  });
-  await run(c.env.DB, "UPDATE hearings SET deal_id = ?, status = '成約', company_id = COALESCE(company_id, ?), updated_at = datetime('now') WHERE id = ?", id, companyId, h.id);
-  await audit(c, "hearing.convert", "deals", id, { hearing: h.id });
-  return c.json({ id });
-});
-
 // ---------------- 設定・操作ログ ----------------
-r.get("/settings", async (c) => c.json({ ...(await getSettings(c.env)), _mailEnabled: mailEnabled(c.env), _appUrl: c.env.APP_URL }));
+r.get("/settings", async (c) => c.json({ ...(await getSettings(c.env)), _mailEnabled: await mailEnabled(c.env), _hasMailKey: !!c.env.RESEND_API_KEY, _envMailFrom: c.env.MAIL_FROM, _appUrl: c.env.APP_URL }));
+/** テストメールを自分宛てに送る */
+r.post("/settings/test-mail", requireRole("executive"), async (c) => {
+  const user = c.get("user");
+  const r2 = await sendMailDetailed(c.env, {
+    to: user.email,
+    subject: `[${c.env.APP_NAME}] テストメール`,
+    text: `${user.name} さん\n\nメール送信の設定は正常です。\n期限アラート・招待・請求書の送付にこの設定が使われます。\n${c.env.APP_URL || ""}`,
+  });
+  if (!r2.ok) throw new HttpError(502, `送信できませんでした：${r2.error}`);
+  return c.json({ ok: true, to: user.email });
+});
 r.put("/settings", requireRole("executive"), async (c) => {
   const b = await c.req.json<Record<string, string>>();
   const keys = new Set((await all<{ key: string }>(c.env.DB, "SELECT key FROM settings")).map((x) => x.key));

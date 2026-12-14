@@ -1,6 +1,6 @@
 # SES管理（internal-deals-billing）
 
-SES の案件・月次（経理）・フォロー・ヒアリング・契約書類・請求書・インセンティブを管理する Web アプリ。
+SES の案件・月次（経理）・フォロー・契約書類・請求書・インセンティブを管理する Web アプリ。
 Cloudflare Workers（Hono API ＋ React SPA を Workers Assets で配信）・D1・R2・Cron で動く。
 
 ## よく使うコマンド
@@ -30,7 +30,7 @@ Cloudflare Workers（Hono API ＋ React SPA を Workers Assets で配信）・D1
 
 ## ルール
 
-- 権限: member（自分が担当の案件のみ）< manager（全案件・請求書・インセン率）< executive（ユーザー・設定・削除）。API 側で必ず `requireRole` / `dealScope` / `assertDealAccess` を通す
+- 権限: member（自分が担当の案件のみ・インセン非表示）< manager（全案件・請求書・インセン閲覧）< executive（インセン設定・ユーザー・設定・削除）。インセン関連は `routes/incentives.ts` 以外の API で返さない（`stripIncentive`）。API 側で必ず `requireRole` / `dealScope` / `assertDealAccess` を通す
 - SQL は必ずプレースホルダ（`?`）。列名は `pick()` の許可リストで絞る
 - 画面の文言は日本語。金額は整数（円）、率は小数（0.1 = 10%）、日付は `YYYY-MM-DD`、月は `YYYY-MM`（JST 基準）
 - `main` への push で GitHub Actions がテスト → D1 マイグレーション → デプロイする。作業はブランチで行い、本番 DB（`--remote`）には直接触らない

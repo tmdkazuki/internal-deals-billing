@@ -23,23 +23,22 @@ export function Link({ to, children, className }: { to: string; children: ReactN
 export interface Me { id: number; email: string; name: string; role: Role; totpEnabled: boolean }
 export interface Lookups {
   users: { id: number; name: string; role: Role }[];
-  companies: { id: number; name: string; kind: string }[];
+  companies: { id: number; name: string; kind: string; contact_name: string | null }[];
   engineers: { id: number; name: string; company_id: number | null; company_name: string | null }[];
-  reload: () => void;
+  reload: () => Promise<void>;
 }
 export const MeContext = createContext<Me | null>(null);
-export const LookupContext = createContext<Lookups>({ users: [], companies: [], engineers: [], reload: () => {} });
+export const LookupContext = createContext<Lookups>({ users: [], companies: [], engineers: [], reload: async () => {} });
 export const useMe = () => useContext(MeContext)!;
 export const useLookups = () => useContext(LookupContext);
 export const useCan = () => { const me = useMe(); return (r: Role) => atLeast(me.role, r); };
 
 export function LookupProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<Omit<Lookups, "reload">>({ users: [], companies: [], engineers: [] });
-  const reload = useCallback(() => {
+  const reload = useCallback(() =>
     Promise.all([api.get("/users/options"), api.get("/companies"), api.get("/engineers")])
-      .then(([users, companies, engineers]) => setState({ users, companies, engineers })).catch(() => {});
-  }, []);
-  useEffect(reload, [reload]);
+      .then(([users, companies, engineers]) => setState({ users, companies, engineers })).catch(() => {}), []);
+  useEffect(() => { reload(); }, [reload]);
   return <LookupContext.Provider value={{ ...state, reload }}>{children}</LookupContext.Provider>;
 }
 
@@ -120,12 +119,26 @@ export const STATUS_LABEL: Record<string, string> = { planned: "予定", active:
 export const INVOICE_STATUS: Record<string, string> = { draft: "下書き", issued: "発行済", sent: "送付済", paid: "入金済", void: "取消" };
 
 // ---------------- 汎用フォーム ----------------
-export type FieldType = "text" | "textarea" | "number" | "yen" | "percent" | "date" | "month" | "email" | "select" | "user" | "client" | "company" | "engineer" | "checkbox";
+export type FieldType = "text" | "textarea" | "number" | "yen" | "percent" | "date" | "month" | "email" | "select" | "user" | "client" | "company" | "bp" | "engineer" | "checkbox";
 export interface FieldDef { key: string; label: string; type?: FieldType; options?: string[] | [string, string][]; hint?: string; wide?: boolean; minRole?: Role; required?: boolean; placeholder?: string }
 export interface FieldGroup { title: string; fields: FieldDef[]; note?: string }
 
-export function FieldInput({ f, value, onChange, disabled }: { f: FieldDef; value: any; onChange: (v: any) => void; disabled?: boolean }) {
+/** 選択肢に無いものをその場で登録する小さな入力欄 */
+function InlineCreate({ label, onCreate, onCancel }: { label: string; onCreate: (name: string) => Promise<void>; onCancel: () => void }) {
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const go = async () => { if (!name.trim()) return; setBusy(true); await onCreate(name.trim()); setBusy(false); };
+  return <div className="inline-create">
+    <input autoFocus placeholder={label} value={name} onChange={(e) => setName(e.target.value)}
+      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); go(); } if (e.key === "Escape") onCancel(); }} />
+    <button type="button" className="primary sm" disabled={busy || !name.trim()} onClick={go}>登録</button>
+    <button type="button" className="sm ghost" onClick={onCancel}>取消</button>
+  </div>;
+}
+
+export function FieldInput({ f, value, onChange, disabled, all, patch }: { f: FieldDef; value: any; onChange: (v: any) => void; disabled?: boolean; all?: Record<string, any>; patch?: (p: Record<string, any>) => void }) {
   const lk = useLookups();
+  const [creating, setCreating] = useState(false);
   const t = f.type ?? "text";
   const v = value ?? "";
   const num = (s: string) => (s === "" ? null : Number(s));
@@ -147,9 +160,41 @@ export function FieldInput({ f, value, onChange, disabled }: { f: FieldDef; valu
       <option value="">{t === "company" ? "自社" : "—"}</option>
       {lk.companies.filter((c) => t === "client" ? c.kind !== "bp" : c.kind !== "client").map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
     </select>;
-    case "engineer": return <select {...common} value={v} onChange={(e) => onChange(num(e.target.value))}>
-      <option value="">—</option>{lk.engineers.map((x) => <option key={x.id} value={x.id}>{x.name}（{x.company_name ?? "自社"}）</option>)}
-    </select>;
+    case "bp": {
+      if (creating) return <InlineCreate label="要員会社名（例：〇〇株式会社）" onCancel={() => setCreating(false)} onCreate={async (name) => {
+        const r = await attempt(() => api.post("/companies", { name, kind: "bp" }), `要員会社「${name}」を登録しました`);
+        if (r) { await lk.reload(); patch?.({ [f.key]: r.id, engineer_id: null }); setCreating(false); }
+      }} />;
+      return <select {...common} value={v} onChange={(e) => {
+        if (e.target.value === "__new") return setCreating(true);
+        const id = num(e.target.value);
+        const co = lk.companies.find((c) => c.id === id);
+        const eng = lk.engineers.find((x) => x.id === all?.engineer_id);
+        patch?.({ [f.key]: id, ...(eng && (eng.company_id ?? null) !== id ? { engineer_id: null } : {}), ...(co?.contact_name && !all?.resource_contact ? { resource_contact: co.contact_name } : {}) });
+      }}>
+        <option value="">自社（BPなし）</option>
+        {lk.companies.filter((c) => c.kind !== "client").map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        <option value="__new">＋新しい要員会社を登録</option>
+      </select>;
+    }
+    case "engineer": {
+      const companyId = all && "resource_company_id" in all ? all.resource_company_id ?? null : undefined;
+      const list = companyId === undefined ? lk.engineers : lk.engineers.filter((x) => (x.company_id ?? null) === companyId);
+      if (creating) return <InlineCreate label="要員名（例：山田 太郎）" onCancel={() => setCreating(false)} onCreate={async (name) => {
+        const r = await attempt(() => api.post("/engineers", { name, company_id: companyId ?? null, contact_name: all?.resource_contact ?? null }), `要員「${name}」を登録しました`);
+        if (r) { await lk.reload(); onChange(r.id); setCreating(false); }
+      }} />;
+      return <select {...common} value={v} onChange={(e) => {
+        if (e.target.value === "__new") return setCreating(true);
+        const id = num(e.target.value);
+        const eng = lk.engineers.find((x) => x.id === id);
+        if (patch && all && "resource_company_id" in all && eng) patch({ [f.key]: id, resource_company_id: eng.company_id ?? null });
+        else onChange(id);
+      }}>
+        <option value="">—</option>{list.map((x) => <option key={x.id} value={x.id}>{x.name}{companyId === undefined ? `（${x.company_name ?? "自社"}）` : ""}</option>)}
+        <option value="__new">＋新しい要員を登録</option>
+      </select>;
+    }
     default: return <input {...common} type="text" value={v} onChange={(e) => onChange(e.target.value)} />;
   }
 }
@@ -165,7 +210,7 @@ export function FieldForm({ groups, value, onChange }: { groups: FieldGroup[]; v
           const locked = f.minRole ? !can(f.minRole) : false;
           return <label key={f.key} className={`${f.wide || f.type === "textarea" ? "wide" : ""} ${f.type === "checkbox" ? "check" : ""}`} htmlFor={`f-${f.key}`}>
             <span className="lbl">{f.label}{f.required && <em>*</em>}{locked && <small>（{f.minRole === "manager" ? "マネージャー以上" : "経営メンバー"}のみ変更可）</small>}</span>
-            <FieldInput f={f} value={value[f.key]} disabled={locked} onChange={(v) => onChange({ ...value, [f.key]: v })} />
+            <FieldInput f={f} value={value[f.key]} disabled={locked} all={value} onChange={(v) => onChange({ ...value, [f.key]: v })} patch={(p) => onChange({ ...value, ...p })} />
             {f.hint && <small className="hint">{f.hint}</small>}
           </label>;
         })}

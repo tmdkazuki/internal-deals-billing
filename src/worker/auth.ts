@@ -67,7 +67,7 @@ auth.get("/state", async (c) => {
   return c.json({
     needsSetup: (count?.n ?? 0) === 0,
     appName: c.env.APP_NAME,
-    mailEnabled: mailEnabled(c.env),
+    mailEnabled: await mailEnabled(c.env),
     user: s ? { id: s.id, email: s.email, name: s.name, role: s.role, totpEnabled: !!s.totp_enabled } : null,
     mfaPassed: !!s?.mfa_passed,
   });

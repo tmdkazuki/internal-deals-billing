@@ -9,7 +9,6 @@ import Dashboard from "./pages/Dashboard";
 import { DealDetail, DealEdit, DealList } from "./pages/Deals";
 import Monthly from "./pages/Monthly";
 import Followups from "./pages/Followups";
-import { HearingEdit, HearingList } from "./pages/Hearings";
 import Documents from "./pages/Documents";
 import { InvoiceDetail, InvoiceList } from "./pages/Invoices";
 import Incentives from "./pages/Incentives";
@@ -20,13 +19,12 @@ interface AuthState { needsSetup: boolean; appName: string; mailEnabled: boolean
 
 const NAV: { to: string; label: string; min?: "manager" | "executive"; icon: string }[] = [
   { to: "/", label: "ダッシュボード", icon: "◧" },
-  { to: "/hearings", label: "ヒアリング", icon: "✎" },
   { to: "/deals", label: "案件", icon: "▤" },
   { to: "/monthly", label: "月次・経理", icon: "¥" },
   { to: "/followups", label: "フォロー", icon: "☏" },
   { to: "/documents", label: "契約書類", icon: "▢" },
   { to: "/invoices", label: "請求書", icon: "⎙", min: "manager" },
-  { to: "/incentives", label: "インセンティブ", icon: "★" },
+  { to: "/incentives", label: "インセンティブ", icon: "★", min: "manager" },
   { to: "/companies", label: "取引先", icon: "◎" },
   { to: "/engineers", label: "要員", icon: "☺" },
   { to: "/users", label: "ユーザー・権限", icon: "⚿", min: "executive" },
@@ -45,9 +43,6 @@ function Routes() {
       return <DealList />;
     case "monthly": return <Monthly />;
     case "followups": return <Followups />;
-    case "hearings":
-      if (seg[1]) return <HearingEdit id={seg[1] === "new" ? undefined : Number(seg[1])} />;
-      return <HearingList />;
     case "documents": return <Documents />;
     case "invoices": return seg[1] ? <InvoiceDetail id={Number(seg[1])} /> : <InvoiceList />;
     case "incentives": return <Incentives />;

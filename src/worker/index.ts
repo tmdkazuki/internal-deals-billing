@@ -5,6 +5,7 @@ import { runDaily } from "./alerts";
 import { HttpError, type AppEnv, type Env } from "./env";
 import core from "./routes/core";
 import ops from "./routes/ops";
+import incentives from "./routes/incentives";
 
 const app = new Hono<AppEnv>();
 
@@ -29,6 +30,7 @@ app.use("/api/*", requireAuth());
 app.get("/api/me", (c) => c.json(c.get("user")));
 app.route("/api", core);
 app.route("/api", ops);
+app.route("/api/incentives", incentives);
 
 app.all("/api/*", (c) => c.json({ error: "見つかりません" }, 404));
 
