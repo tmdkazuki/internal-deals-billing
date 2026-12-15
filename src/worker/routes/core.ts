@@ -145,18 +145,27 @@ function dealData(c: Ctx, body: any) {
 async function assertDealAccess(c: Ctx, id: number) {
   const scope = dealScope(c.get("user"));
   const d = await first<any>(c.env.DB, `SELECT d.* FROM deals d WHERE d.id = ? AND ${scope.sql}`, id, ...scope.params);
-  if (!d) throw new HttpError(404, "案件が見つからないか、閲覧権限がありません");
+  if (!d) {
+    if (await first(c.env.DB, "SELECT id FROM deals WHERE id = ?", id)) throw new HttpError(403, "この案件を編集・入力できるのは、案件担当・要員担当の人とマネージャー以上です");
+    throw new HttpError(404, "案件が見つかりません");
+  }
   return d;
 }
-export { assertDealAccess };
+/** 閲覧：案件は全員が見られる（編集・入力は assertDealAccess で担当者に限る） */
+async function assertDealView(c: Ctx, id: number) {
+  const d = await first<any>(c.env.DB, "SELECT d.* FROM deals d WHERE d.id = ?", id);
+  if (!d) throw new HttpError(404, "案件が見つかりません");
+  return d;
+}
+export { assertDealAccess, assertDealView };
 
 r.get("/deals", async (c) => {
-  const scope = dealScope(c.get("user"));
+  // 案件一覧は権限にかかわらず全件を表示する
   const q = c.req.query("q") ?? "";
   const status = c.req.query("status") ?? "";
   const owner = c.req.query("owner") ?? "";
-  const where = [scope.sql];
-  const params: unknown[] = [...scope.params];
+  const where = ["1=1"];
+  const params: unknown[] = [];
   if (q) {
     where.push("(d.project_name LIKE ? OR c.name LIKE ? OR e.name LIKE ? OR bp.name LIKE ? OR d.code LIKE ?)");
     params.push(...Array(5).fill(`%${q}%`));
@@ -193,7 +202,7 @@ r.get("/deals/trash", async (c) => {
 });
 
 r.get("/deals/:id", async (c) => {
-  const d = await assertDealAccess(c, idParam(c));
+  const d = await assertDealView(c, idParam(c));
   const monthly = (await all<MonthlyRow>(c.env.DB, `${MONTHLY_SELECT} WHERE m.deal_id = ? ORDER BY m.month DESC`, d.id)).map(computeMonthly).map(stripIncentive);
   const followups = await all(c.env.DB, "SELECT f.*, u.name AS owner_name FROM followups f LEFT JOIN users u ON u.id = f.owner_id WHERE f.deal_id = ? ORDER BY f.month DESC, f.side", d.id);
   const documents = await all(c.env.DB, "SELECT id, doc_type, side, status, signed_date, valid_from, valid_to, filename, size, notes, created_at FROM documents WHERE deal_id = ? OR (deal_id IS NULL AND company_id IN (?, (SELECT company_id FROM engineers WHERE id = ?))) ORDER BY created_at DESC", d.id, d.client_company_id, d.engineer_id);
@@ -265,7 +274,7 @@ const TRASH_DAYS = 30;
 r.delete("/deals/:id", async (c) => {
   const id = idParam(c);
   const u = c.get("user");
-  const d = await assertDealAccess(c, id);
+  const d = await assertDealView(c, id);
   if (u.role === "member" && d.created_by !== u.id)
     throw new HttpError(403, "メンバーは自分が登録した案件だけ削除できます（マネージャー以上に依頼してください）");
   const inv = await first<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM invoice_items WHERE deal_id = ?", id);

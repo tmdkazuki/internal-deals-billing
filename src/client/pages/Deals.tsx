@@ -5,6 +5,11 @@ import { DEAL_GROUPS } from "../fields";
 import { attempt, Badge, FieldForm, Link, Loading, Money, Page, STATUS_LABEL, navigate, useApi, toast, useCan, useLocation, useLookups, useMe } from "../ui";
 import { DocumentList, UploadButton } from "./Documents";
 
+/** 編集・入力できるか：マネージャー以上は全案件、メンバーは自分が担当の案件だけ */
+export function canEditDeal(me: { id: number; role: string }, d: { sales_owner_id?: number | null; resource_owner_id?: number | null }) {
+  return me.role !== "member" || d.sales_owner_id === me.id || d.resource_owner_id === me.id;
+}
+
 /** 案件を複製して、複製した案件の編集画面を開く */
 export async function duplicateDeal(id: number) {
   const r = await attempt(() => api.post<{ id: number }>(`/deals/${id}/duplicate`), "複製しました。案件名などを確認して保存してください");
@@ -20,7 +25,7 @@ export function DealList() {
   const { data, error } = useApi<any[]>(`/deals?status=${status}&owner=${owner}&q=${encodeURIComponent(q)}`);
   const me = useMe();
   return <Page title="案件" sub="1行＝1要員×1案件（アサイン）" actions={<><Link to="/deals/trash" className="btn">削除した案件</Link><Link to="/deals/new" className="btn primary">＋案件</Link></>}>
-    {me.role === "member" && <p className="note">メンバーは、自分が「案件担当（自社）」か「要員担当（自社）」の案件だけを表示・登録・編集できます。削除できるのは自分が登録した案件だけです。</p>}
+    {me.role === "member" && <p className="note">案件はすべて見られます。編集・複製・月次の入力ができるのは自分が「案件担当（自社）」か「要員担当（自社）」の案件、削除できるのは自分が登録した案件だけです。</p>}
     <div className="filters">
       <input placeholder="案件名・会社・要員・管理IDで検索" value={q} onChange={(e) => setQ(e.target.value)} />
       <select value={status} onChange={(e) => setStatus(e.target.value)}><option value="">すべて</option><option value="planned">予定</option><option value="active">稼働中</option><option value="ended">終了</option></select>
@@ -37,7 +42,7 @@ export function DealList() {
           <td>{d.sales_owner_name ?? <span className="error-text">未割当</span>}</td><td>{d.resource_owner_name ?? <span className="error-text">未割当</span>}</td>
           <td className="r"><Money v={d.price} /></td><td className="r"><Money v={d.cost} /></td><td className="r b"><Money v={d.gross_profit} sign /></td>
           <td>{nr ?? ""}</td><td>{d.renewal_status}</td>
-          <td onClick={(e) => e.stopPropagation()}><button className="sm ghost" onClick={() => duplicateDeal(d.id)}>複製</button></td>
+          <td onClick={(e) => e.stopPropagation()}>{canEditDeal(me, d) && <button className="sm ghost" onClick={() => duplicateDeal(d.id)}>複製</button>}</td>
         </tr>;
       })}</tbody>
     </table>{data.length === 0 && <p className="muted pad">該当する案件はありません。</p>}</div>}
@@ -57,6 +62,7 @@ export function DealEdit({ id }: { id?: number }) {
     setV({ ...v, resource_company_id: eng ? eng.company_id ?? null : null });
   }, [v, lk.engineers]);
   if (!v) return <Page title="案件の編集"><Loading error={error} /></Page>;
+  if (id && data && !canEditDeal(me, data.deal)) return <Page title="案件の編集"><p className="note">この案件は閲覧のみです。編集できるのは案件担当・要員担当の人とマネージャー以上です。</p><p><Link to={`/deals/${id}`}>案件の画面に戻る</Link></p></Page>;
   const p = calcProfit({ sales: v.price || 0, cost: v.cost || 0, supportFee: v.support_fee || 0, extraCost: 0, salesOwnerId: v.sales_owner_id, resourceOwnerId: v.resource_owner_id, salesRate: 0, resourceRate: 0 });
   const save = async () => {
     const r = await attempt(() => id ? api.put(`/deals/${id}`, v) : api.post("/deals", v), "保存しました");
@@ -89,12 +95,19 @@ export function DealDetail({ id }: { id: number }) {
   const u = (x: number | null) => lk.users.find((y) => y.id === x)?.name ?? "未割当";
   const p = calcProfit({ sales: d.price, cost: d.cost, supportFee: d.support_fee, extraCost: 0, salesOwnerId: d.sales_owner_id, resourceOwnerId: d.resource_owner_id, salesRate: 0, resourceRate: 0 });
   const canDelete = can("manager") || d.created_by === me.id;
+  const canEdit = canEditDeal(me, d);
+  const viewOnly = "担当者（案件担当・要員担当）とマネージャー以上だけが操作できます";
   const site = (off: number, day: number) => `${["当月", "翌月", "翌々月", "3ヶ月後"][off] ?? `${off}ヶ月後`} ${day >= 31 ? "末日" : `${day}日`}`;
   return <Page title={d.project_name} sub={<><Badge kind={d.status}>{STATUS_LABEL[d.status]}</Badge> {client?.name} ／ {eng?.name}（{eng?.company_name ?? "自社"}） {d.code && `／ ${d.code}`}</>}
     actions={<>
-      <Link to={`/deals/${id}/edit`} className="btn primary">編集</Link>
-      <button onClick={async () => { const r = await attempt(() => api.post(`/deals/${id}/copy`), "コピーしました（予定として作成）"); if (r) navigate(`/deals/${r.id}/edit`); }}>コピーして更新案件を作る</button>
-      <button onClick={() => duplicateDeal(id)}>複製</button>
+      {canEdit ? <>
+        <Link to={`/deals/${id}/edit`} className="btn primary">編集</Link>
+        <button onClick={async () => { const r = await attempt(() => api.post(`/deals/${id}/copy`), "コピーしました（予定として作成）"); if (r) navigate(`/deals/${r.id}/edit`); }}>コピーして更新案件を作る</button>
+        <button onClick={() => duplicateDeal(id)}>複製</button>
+      </> : <>
+        <button className="primary" disabled title={viewOnly}>編集（担当者のみ）</button>
+        <button disabled title={viewOnly}>複製（担当者のみ）</button>
+      </>}
       {canDelete
         ? <button className="danger" onClick={async () => { if (confirm("この案件と月次・フォローの記録を削除します。\n削除から30日以内なら「削除した案件」から復元できます。よろしいですか？")) { const r = await attempt(() => api.del(`/deals/${id}`), "削除しました（30日以内なら「削除した案件」から復元できます）"); if (r) navigate("/deals"); } }}>削除</button>
         : <button className="danger" disabled title="メンバーは自分が登録した案件だけ削除できます">削除（自分が登録した案件のみ）</button>}
@@ -153,7 +166,7 @@ export function DealDetail({ id }: { id: number }) {
         <td>{f.contacted_at ?? <span className="muted">期限 {f.contact_due}</span>}</td><td>{f.recorded_at ?? <span className="muted">期限 {f.record_due}</span>}</td>
         <td>{f.duties}</td><td>{f.headcount_plan}</td><td>{f.phase}</td><td>{f.impression}</td>
       </tr>)}</tbody></table></div>}
-    {tab === "docs" && <><UploadButton dealId={id} companyId={d.client_company_id} onDone={reload} /><DocumentList rows={data.documents} onChange={reload} /></>}
+    {tab === "docs" && <>{canEdit && <UploadButton dealId={id} companyId={d.client_company_id} onDone={reload} />}<DocumentList rows={data.documents} onChange={reload} /></>}
   </Page>;
 }
 

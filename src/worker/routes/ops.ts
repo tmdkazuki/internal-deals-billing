@@ -160,7 +160,6 @@ r.post("/documents", async (c) => {
 r.get("/documents/:id/file", async (c) => {
   const d = await first<any>(c.env.DB, "SELECT * FROM documents WHERE id = ?", idParam(c));
   if (!d?.r2_key) throw new HttpError(404, "ファイルがありません");
-  if (d.deal_id && c.get("user").role === "member") await assertDealAccess(c, d.deal_id);
   const obj = await c.env.FILES.get(d.r2_key);
   if (!obj) throw new HttpError(404, "ファイルがありません");
   await audit(c, "document.download", "documents", d.id);
