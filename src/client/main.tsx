@@ -6,7 +6,7 @@ import { ROLE_LABEL } from "../shared/calc";
 import { Link, LookupProvider, MeContext, Toaster, navigate, useLocation, type Me } from "./ui";
 import { InvitePage, LoginPage, ResetPage, SetupPage, TotpPage } from "./pages/Auth";
 import Dashboard from "./pages/Dashboard";
-import { DealDetail, DealEdit, DealList } from "./pages/Deals";
+import { DealDetail, DealEdit, DealList, DealTrash } from "./pages/Deals";
 import Monthly from "./pages/Monthly";
 import Followups from "./pages/Followups";
 import Documents from "./pages/Documents";
@@ -38,6 +38,7 @@ function Routes() {
     case undefined: return <Dashboard />;
     case "deals":
       if (seg[1] === "new") return <DealEdit />;
+      if (seg[1] === "trash") return <DealTrash />;
       if (seg[1] && seg[2] === "edit") return <DealEdit id={Number(seg[1])} />;
       if (seg[1]) return <DealDetail id={Number(seg[1])} />;
       return <DealList />;

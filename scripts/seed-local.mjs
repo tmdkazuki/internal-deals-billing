@@ -50,6 +50,7 @@ sql.push(
     ('D-001', 'active', '基幹システム刷新 PMO支援', 1, '山田', 1, 1, 3, 800000, 650000, 10000, '紹介元A社', NULL, NULL, 140, 180, 140, 180, ${q(start)}, ${q(ym(1) + "-28")}, ${q(start)}, ${q(ym(1) + "-28")}, ${q(start)}, ${q(start)}, 1, 'エンド → 弊社 → BP'),
     ('D-002', 'active', 'ECサイト リプレイス', 2, '佐々木', 2, 2, 3, 750000, 600000, 0, NULL, NULL, NULL, 140, 180, 140, 180, ${q(start)}, ${q(ym(5) + "-30")}, ${q(start)}, ${q(ym(5) + "-30")}, ${q(start)}, NULL, 0, '元請 → 弊社 → BP'),
     ('D-003', 'active', '社内ポータル フロント開発', 1, '山田', 3, 2, 2, 700000, 450000, 0, NULL, 0.15, 0.05, 140, 180, NULL, NULL, ${q(start)}, ${q(ym(2) + "-28")}, ${q(start)}, ${q(ym(2) + "-28")}, ${q(start)}, ${q(start)}, 0, 'エンド → 弊社');`,
+  `UPDATE deals SET created_by = CASE id WHEN 1 THEN 3 ELSE 2 END;`, // D-001 はメンバーが登録（メンバーが削除できる）
   `UPDATE settings SET value = 'デモ株式会社' WHERE key = 'company_name';`,
   `UPDATE settings SET value = '東京都千代田区1-1-1' WHERE key = 'company_address';`,
   `UPDATE settings SET value = '○○銀行 本店 普通 1234567 デモ（カ' WHERE key = 'bank_info';`,

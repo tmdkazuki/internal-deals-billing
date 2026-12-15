@@ -2,8 +2,14 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { calcProfit, nextRenewal, yen } from "../../shared/calc";
 import { DEAL_GROUPS } from "../fields";
-import { attempt, Badge, FieldForm, Link, Loading, Money, Page, STATUS_LABEL, navigate, useApi, useCan, useLocation, useLookups, useMe } from "../ui";
+import { attempt, Badge, FieldForm, Link, Loading, Money, Page, STATUS_LABEL, navigate, useApi, toast, useCan, useLocation, useLookups, useMe } from "../ui";
 import { DocumentList, UploadButton } from "./Documents";
+
+/** 案件を複製して、複製した案件の編集画面を開く */
+export async function duplicateDeal(id: number) {
+  const r = await attempt(() => api.post<{ id: number }>(`/deals/${id}/duplicate`), "複製しました。案件名などを確認して保存してください");
+  if (r) navigate(`/deals/${r.id}/edit`);
+}
 
 export function DealList() {
   const { query } = useLocation();
@@ -13,15 +19,15 @@ export function DealList() {
   const lk = useLookups();
   const { data, error } = useApi<any[]>(`/deals?status=${status}&owner=${owner}&q=${encodeURIComponent(q)}`);
   const me = useMe();
-  return <Page title="案件" sub="1行＝1要員×1案件（アサイン）" actions={<Link to="/deals/new" className="btn primary">＋案件</Link>}>
-    {me.role === "member" && <p className="note">メンバーは、自分が「案件担当（自社）」か「要員担当（自社）」の案件だけを表示・登録・編集・削除できます。</p>}
+  return <Page title="案件" sub="1行＝1要員×1案件（アサイン）" actions={<><Link to="/deals/trash" className="btn">削除した案件</Link><Link to="/deals/new" className="btn primary">＋案件</Link></>}>
+    {me.role === "member" && <p className="note">メンバーは、自分が「案件担当（自社）」か「要員担当（自社）」の案件だけを表示・登録・編集できます。削除できるのは自分が登録した案件だけです。</p>}
     <div className="filters">
       <input placeholder="案件名・会社・要員・管理IDで検索" value={q} onChange={(e) => setQ(e.target.value)} />
       <select value={status} onChange={(e) => setStatus(e.target.value)}><option value="">すべて</option><option value="planned">予定</option><option value="active">稼働中</option><option value="ended">終了</option></select>
       <select value={owner} onChange={(e) => setOwner(e.target.value)}><option value="">担当：全員</option>{lk.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>
     </div>
     {!data ? <Loading error={error} /> : <div className="table-wrap"><table className="list">
-      <thead><tr><th>状態</th><th>案件会社</th><th>案件名</th><th>要員（所属）</th><th>案件担当</th><th>要員担当</th><th className="r">売上</th><th className="r">原価</th><th className="r">粗利</th><th>次回更新日</th><th>更新対応</th></tr></thead>
+      <thead><tr><th>状態</th><th>案件会社</th><th>案件名</th><th>要員（所属）</th><th>案件担当</th><th>要員担当</th><th className="r">売上</th><th className="r">原価</th><th className="r">粗利</th><th>次回更新日</th><th>更新対応</th><th></th></tr></thead>
       <tbody>{data.map((d) => {
         const nr = nextRenewal(d.client_contract_end, d.resource_contract_end);
         return <tr key={d.id} onClick={() => navigate(`/deals/${d.id}`)} className="clickable">
@@ -31,6 +37,7 @@ export function DealList() {
           <td>{d.sales_owner_name ?? <span className="error-text">未割当</span>}</td><td>{d.resource_owner_name ?? <span className="error-text">未割当</span>}</td>
           <td className="r"><Money v={d.price} /></td><td className="r"><Money v={d.cost} /></td><td className="r b"><Money v={d.gross_profit} sign /></td>
           <td>{nr ?? ""}</td><td>{d.renewal_status}</td>
+          <td onClick={(e) => e.stopPropagation()}><button className="sm ghost" onClick={() => duplicateDeal(d.id)}>複製</button></td>
         </tr>;
       })}</tbody>
     </table>{data.length === 0 && <p className="muted pad">該当する案件はありません。</p>}</div>}
@@ -70,6 +77,7 @@ export function DealEdit({ id }: { id?: number }) {
 }
 
 export function DealDetail({ id }: { id: number }) {
+  const me = useMe();
   const { data, error, reload } = useApi<any>(`/deals/${id}`);
   const can = useCan();
   const lk = useLookups();
@@ -80,12 +88,16 @@ export function DealDetail({ id }: { id: number }) {
   const client = lk.companies.find((c) => c.id === d.client_company_id);
   const u = (x: number | null) => lk.users.find((y) => y.id === x)?.name ?? "未割当";
   const p = calcProfit({ sales: d.price, cost: d.cost, supportFee: d.support_fee, extraCost: 0, salesOwnerId: d.sales_owner_id, resourceOwnerId: d.resource_owner_id, salesRate: 0, resourceRate: 0 });
+  const canDelete = can("manager") || d.created_by === me.id;
   const site = (off: number, day: number) => `${["当月", "翌月", "翌々月", "3ヶ月後"][off] ?? `${off}ヶ月後`} ${day >= 31 ? "末日" : `${day}日`}`;
   return <Page title={d.project_name} sub={<><Badge kind={d.status}>{STATUS_LABEL[d.status]}</Badge> {client?.name} ／ {eng?.name}（{eng?.company_name ?? "自社"}） {d.code && `／ ${d.code}`}</>}
     actions={<>
       <Link to={`/deals/${id}/edit`} className="btn primary">編集</Link>
       <button onClick={async () => { const r = await attempt(() => api.post(`/deals/${id}/copy`), "コピーしました（予定として作成）"); if (r) navigate(`/deals/${r.id}/edit`); }}>コピーして更新案件を作る</button>
-      <button className="danger" onClick={async () => { if (confirm("この案件と月次・フォローの記録を削除します。よろしいですか？")) { const r = await attempt(() => api.del(`/deals/${id}`), "削除しました"); if (r) navigate("/deals"); } }}>削除</button>
+      <button onClick={() => duplicateDeal(id)}>複製</button>
+      {canDelete
+        ? <button className="danger" onClick={async () => { if (confirm("この案件と月次・フォローの記録を削除します。\n削除から30日以内なら「削除した案件」から復元できます。よろしいですか？")) { const r = await attempt(() => api.del(`/deals/${id}`), "削除しました（30日以内なら「削除した案件」から復元できます）"); if (r) navigate("/deals"); } }}>削除</button>
+        : <button className="danger" disabled title="メンバーは自分が登録した案件だけ削除できます">削除（自分が登録した案件のみ）</button>}
     </>}>
     <div className="summary-grid">
       <div className="card"><h3>担当</h3><dl>
@@ -143,4 +155,32 @@ export function DealDetail({ id }: { id: number }) {
       </tr>)}</tbody></table></div>}
     {tab === "docs" && <><UploadButton dealId={id} companyId={d.client_company_id} onDone={reload} /><DocumentList rows={data.documents} onChange={reload} /></>}
   </Page>;
+}
+
+/** 削除した案件（30日以内なら復元できる） */
+export function DealTrash() {
+  const { data, error, reload } = useApi<any[]>("/deals/trash");
+  const can = useCan();
+  const left = (exp: string) => Math.max(0, Math.ceil((Date.parse(exp.replace(" ", "T") + "Z") - Date.now()) / 86400000));
+  return <Page title="削除した案件" sub={can("manager") ? "削除から30日以内の案件を復元できます。30日を過ぎると自動で消えます（操作ログは残ります）。" : "自分が削除・登録・担当した案件のうち、削除から30日以内のものを復元できます。"}
+    actions={<Link to="/deals" className="btn">案件一覧へ</Link>}>
+    {!data ? <Loading error={error} /> : <div className="table-wrap"><table className="list">
+      <thead><tr><th>案件名</th><th>案件会社</th><th>要員</th><th>登録者</th><th>削除した人</th><th>削除日時</th><th>復元できる残り</th><th></th></tr></thead>
+      <tbody>{data.map((t) => <tr key={t.id}>
+        <td>{t.project_name}</td><td>{t.client_name}</td><td>{t.engineer_name}</td><td>{t.created_by_name ?? "—"}</td><td>{t.deleted_by_name}</td>
+        <td className="nowrap">{fmtJst(t.deleted_at)}</td><td>{left(t.expires_at)}日</td>
+        <td><button className="sm primary" onClick={async () => {
+          if (!confirm(`「${t.project_name}」を復元しますか？`)) return;
+          const r = await attempt(() => api.post<{ id: number; cleared: string[] }>(`/deals/trash/${t.id}/restore`));
+          if (r) { toast(r.cleared.length ? `復元しました（削除済みのため空欄にした項目：${r.cleared.join("・")}）` : "復元しました"); reload(); navigate(`/deals/${r.id}`); }
+        }}>復元</button></td>
+      </tr>)}</tbody>
+    </table>{data.length === 0 && <p className="muted pad">復元できる案件はありません。</p>}</div>}
+  </Page>;
+}
+
+/** D1 の UTC 日時（YYYY-MM-DD HH:MM:SS）を日本時間で表示 */
+function fmtJst(utc: string) {
+  const d = new Date(Date.parse(utc.replace(" ", "T") + "Z") + 9 * 3600000);
+  return d.toISOString().slice(0, 16).replace("T", " ");
 }

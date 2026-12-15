@@ -155,11 +155,24 @@ export async function collectAlerts(env: Env, user?: SessionUser, now = new Date
 const LV: Record<AlertLevel, string> = { overdue: "【期限超過】", today: "【本日期限】", soon: "【まもなく】", info: "【確認】" };
 
 /** 毎日の Cron：当月（25日以降は翌月も）の行を作り、担当ごとにアラートをメール・Slack で送る */
+/** 削除から30日を過ぎた案件をゴミ箱から消す（操作ログはそのまま残す） */
+export async function purgeDeletedDeals(env: Env) {
+  const old = await all<{ id: number; deal_id: number; project_name: string }>(env.DB, "SELECT id, deal_id, project_name FROM deleted_deals WHERE expires_at <= datetime('now')");
+  for (const t of old) {
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO audit_logs (user_id, action, entity, entity_id, detail) VALUES (NULL, 'deal.purge', 'deals', ?, ?)").bind(t.deal_id, JSON.stringify({ project_name: t.project_name })),
+      env.DB.prepare("DELETE FROM deleted_deals WHERE id = ?").bind(t.id),
+    ]);
+  }
+  return old.length;
+}
+
 export async function runDaily(env: Env, now = new Date()) {
   const month = currentMonthJST(now);
   await ensureMonth(env, month);
   if (Number(todayJST(now).slice(8)) >= 25) await ensureMonth(env, addMonths(month, 1));
 
+  await purgeDeletedDeals(env);
   const alerts = (await collectAlerts(env, undefined, now)).filter((a) => a.level !== "info");
   if (!alerts.length) return { alerts: 0 };
   const users = await all<{ id: number; email: string; name: string }>(env.DB, "SELECT id, email, name FROM users WHERE active = 1");

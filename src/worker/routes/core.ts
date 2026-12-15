@@ -182,6 +182,16 @@ r.get("/deals", async (c) => {
   return c.json(rows.map(stripIncentive));
 });
 
+/** 削除した案件（30日以内のもの） */
+r.get("/deals/trash", async (c) => {
+  const scope = trashScope(c);
+  return c.json(await all(c.env.DB,
+    `SELECT t.id, t.deal_id, t.project_name, t.client_name, t.engineer_name, t.deleted_at, t.expires_at,
+        du.name AS deleted_by_name, cu.name AS created_by_name
+     FROM deleted_deals t LEFT JOIN users du ON du.id = t.deleted_by LEFT JOIN users cu ON cu.id = t.created_by
+     WHERE t.expires_at > datetime('now') AND ${scope.sql} ORDER BY t.deleted_at DESC`, ...scope.params));
+});
+
 r.get("/deals/:id", async (c) => {
   const d = await assertDealAccess(c, idParam(c));
   const monthly = (await all<MonthlyRow>(c.env.DB, `${MONTHLY_SELECT} WHERE m.deal_id = ? ORDER BY m.month DESC`, d.id)).map(computeMonthly).map(stripIncentive);
@@ -205,6 +215,7 @@ r.post("/deals", async (c) => {
   const data = dealData(c, await c.req.json());
   if (!data.project_name) throw new HttpError(400, "案件名を入力してください");
   assertMemberOwns(c, data);
+  data.created_by = c.get("user").id;
   const id = await insert(c.env.DB, "deals", data);
   await audit(c, "deal.create", "deals", id);
   return c.json({ id });
@@ -223,25 +234,108 @@ r.put("/deals/:id", async (c) => {
   return c.json({ ok: true });
 });
 
-r.post("/deals/:id/copy", async (c) => {
-  const d = await assertDealAccess(c, idParam(c));
+/** 案件の項目を写して新しい案件を作る（更新案件用のコピーと、そのままの複製で共通） */
+async function cloneDeal(c: Ctx, d: Record<string, any>, extra: Record<string, unknown>, action: string) {
   const data: Record<string, unknown> = {};
   for (const k of [...DEAL_FIELDS, ...DEAL_INCENTIVE_FIELDS]) data[k] = d[k];
-  Object.assign(data, { project_name: `${d.project_name}（コピー）`, status: "planned", client_order_received_at: null, resource_order_sent_at: null, source_ref: null });
+  Object.assign(data, extra, { created_by: c.get("user").id });
   const id = await insert(c.env.DB, "deals", data);
-  await audit(c, "deal.copy", "deals", id, { from: d.id });
+  await audit(c, action, "deals", id, { from: d.id, project_name: data.project_name });
+  return id;
+}
+
+/** 更新案件用：予定として作り、受発注日などは空にする */
+r.post("/deals/:id/copy", async (c) => {
+  const d = await assertDealAccess(c, idParam(c));
+  const id = await cloneDeal(c, d, { project_name: `${d.project_name}（コピー）`, status: "planned", client_order_received_at: null, resource_order_sent_at: null, source_ref: null }, "deal.copy");
   return c.json({ id });
 });
 
+/** 複製：状態・金額・契約期間などをそのまま写す（管理ID・元データ参照だけ空にする） */
+r.post("/deals/:id/duplicate", async (c) => {
+  const d = await assertDealAccess(c, idParam(c));
+  const id = await cloneDeal(c, d, { project_name: `${d.project_name}（複製）`, code: null, source_ref: null }, "deal.duplicate");
+  return c.json({ id });
+});
+
+const TRASH_DAYS = 30;
+
+/** 削除：月次・フォローごとゴミ箱へ移す（30日以内なら復元できる）。
+ *  メンバーは自分が登録した案件だけ、マネージャー以上はすべての案件を削除できる */
 r.delete("/deals/:id", async (c) => {
   const id = idParam(c);
-  await assertDealAccess(c, id); // メンバーは自分が担当の案件だけ
+  const u = c.get("user");
+  const d = await assertDealAccess(c, id);
+  if (u.role === "member" && d.created_by !== u.id)
+    throw new HttpError(403, "メンバーは自分が登録した案件だけ削除できます（マネージャー以上に依頼してください）");
   const inv = await first<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM invoice_items WHERE deal_id = ?", id);
   if (inv && inv.n > 0) throw new HttpError(400, "請求書に載っている案件は削除できません（状態を「終了」にしてください）");
-  await run(c.env.DB, "UPDATE hearings SET deal_id = NULL WHERE deal_id = ?", id);
-  await run(c.env.DB, "DELETE FROM deals WHERE id = ?", id);
-  await audit(c, "deal.delete", "deals", id);
-  return c.json({ ok: true });
+  const snapshot = {
+    deal: d,
+    monthly: await all(c.env.DB, "SELECT * FROM monthly WHERE deal_id = ?", id),
+    followups: await all(c.env.DB, "SELECT * FROM followups WHERE deal_id = ?", id),
+    documentIds: (await all<{ id: number }>(c.env.DB, "SELECT id FROM documents WHERE deal_id = ?", id)).map((x) => x.id),
+  };
+  const names = await first<{ client_name: string | null; engineer_name: string | null }>(c.env.DB,
+    "SELECT (SELECT name FROM companies WHERE id = ?) AS client_name, (SELECT name FROM engineers WHERE id = ?) AS engineer_name",
+    d.client_company_id, d.engineer_id);
+  const db = c.env.DB;
+  // ゴミ箱への保存と削除を1つのトランザクションで行う
+  await db.batch([
+    db.prepare(`INSERT INTO deleted_deals (deal_id, project_name, client_name, engineer_name, sales_owner_id, resource_owner_id, created_by, snapshot, deleted_by, expires_at)
+      VALUES (?,?,?,?,?,?,?,?,?, datetime('now', '+${TRASH_DAYS} days'))`)
+      .bind(id, d.project_name, names?.client_name ?? null, names?.engineer_name ?? null, d.sales_owner_id, d.resource_owner_id, d.created_by ?? null, JSON.stringify(snapshot), u.id),
+    db.prepare("UPDATE hearings SET deal_id = NULL WHERE deal_id = ?").bind(id),
+    db.prepare("DELETE FROM deals WHERE id = ?").bind(id),
+  ]);
+  await audit(c, "deal.delete", "deals", id, { project_name: d.project_name, client: names?.client_name, engineer: names?.engineer_name, monthly: snapshot.monthly.length, restorable_days: TRASH_DAYS });
+  return c.json({ ok: true, restorableDays: TRASH_DAYS });
+});
+
+/** ゴミ箱の行を見てよいか：マネージャー以上はすべて、メンバーは自分が削除・登録・担当した案件 */
+function trashScope(c: Ctx) {
+  const u = c.get("user");
+  if (atLeast(u.role, "manager")) return { sql: "1=1", params: [] as unknown[] };
+  return { sql: "(t.deleted_by = ? OR t.created_by = ? OR t.sales_owner_id = ? OR t.resource_owner_id = ?)", params: [u.id, u.id, u.id, u.id] };
+}
+
+r.post("/deals/trash/:tid/restore", async (c) => {
+  const tid = Number(c.req.param("tid"));
+  const scope = trashScope(c);
+  const t = await first<any>(c.env.DB, `SELECT t.* FROM deleted_deals t WHERE t.id = ? AND t.expires_at > datetime('now') AND ${scope.sql}`, tid, ...scope.params);
+  if (!t) throw new HttpError(404, "復元できる案件が見つかりません（削除から30日を過ぎると復元できません）");
+  if (await first(c.env.DB, "SELECT id FROM deals WHERE id = ?", t.deal_id)) throw new HttpError(400, "この案件はすでに復元されています");
+  const snap = JSON.parse(t.snapshot) as { deal: Record<string, unknown>; monthly: Record<string, unknown>[]; followups: Record<string, unknown>[]; documentIds: number[] };
+  const db = c.env.DB;
+  const cols = async (table: string) => new Set((await all<{ name: string }>(db, `SELECT name FROM pragma_table_info('${table}')`)).map((x) => x.name));
+  const dealCols = await cols("deals"), monthlyCols = await cols("monthly"), followCols = await cols("followups");
+  // 削除後に消えた取引先・要員・ユーザーへの参照は外す（外した項目は知らせる）
+  const deal = { ...snap.deal };
+  const cleared: string[] = [];
+  const refs: [string, string, string][] = [
+    ["client_company_id", "companies", "案件会社"], ["engineer_id", "engineers", "要員"],
+    ["sales_owner_id", "users", "案件担当"], ["resource_owner_id", "users", "要員担当"],
+    ["sales_incentive_owner_id", "users", "案件側インセン担当"], ["resource_incentive_owner_id", "users", "要員側インセン担当"], ["created_by", "users", "登録者"],
+  ];
+  for (const [k, table, label] of refs) {
+    if (deal[k] != null && !(await first(db, `SELECT id FROM ${table} WHERE id = ?`, deal[k]))) { deal[k] = null; cleared.push(label); }
+  }
+  const ins = (table: string, row: Record<string, unknown>, allowed: Set<string>) => {
+    const keys = Object.keys(row).filter((k) => allowed.has(k));
+    return db.prepare(`INSERT INTO ${table} (${keys.join(",")}) VALUES (${keys.map(() => "?").join(",")})`).bind(...keys.map((k) => row[k] ?? null));
+  };
+  const stmts = [ins("deals", deal, dealCols)];
+  for (const m of snap.monthly) stmts.push(ins("monthly", m, monthlyCols));
+  for (const f of snap.followups) {
+    const row = { ...f };
+    if (row.owner_id != null && !(await first(db, "SELECT id FROM users WHERE id = ?", row.owner_id))) row.owner_id = null;
+    stmts.push(ins("followups", row, followCols));
+  }
+  for (const docId of snap.documentIds ?? []) stmts.push(db.prepare("UPDATE documents SET deal_id = ? WHERE id = ? AND deal_id IS NULL").bind(t.deal_id, docId));
+  stmts.push(db.prepare("DELETE FROM deleted_deals WHERE id = ?").bind(tid));
+  await db.batch(stmts);
+  await audit(c, "deal.restore", "deals", t.deal_id, { project_name: t.project_name, cleared });
+  return c.json({ ok: true, id: t.deal_id, cleared });
 });
 
 // ---------------- 設定・操作ログ ----------------
