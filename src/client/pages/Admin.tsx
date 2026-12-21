@@ -8,7 +8,12 @@ export function Users() {
   const me = useMe();
   const lk = useLookups();
   const [inv, setInv] = useState<any>(null);
-  const [link, setLink] = useState<string | null>(null);
+  const [link, setLink] = useState<{ link: string; to: string; sent: boolean; mailError: string | null } | null>(null);
+  const invite = async (body: { email: string; name: string; role: string }) => {
+    const r = await attempt(() => api.post("/users/invite", body));
+    if (r) { setLink(r); reload(); }
+    return r;
+  };
   return <Page title="ユーザー・権限" sub="メンバー：自分の担当案件のみ ／ マネージャー：全案件・請求書の発行 ／ 経営メンバー：ユーザー管理・設定・削除"
     actions={<button className="primary" onClick={() => { setInv({ email: "", name: "", role: "member" }); setLink(null); }}>＋招待</button>}>
     {!data ? <Loading error={error} /> : <>
@@ -25,18 +30,28 @@ export function Users() {
             <button className="sm ghost" onClick={async () => { if (await attempt(() => api.patch(`/users/${u.id}`, { active: u.active ? 0 : 1 }), u.active ? "無効にしました" : "有効にしました")) reload(); }}>{u.active ? "無効にする" : "有効にする"}</button>
           </>}</td>
         </tr>)}</tbody></table></div>
-      {data.invites.length > 0 && <section className="card"><h2>招待中</h2><ul>{data.invites.map((i: any) => <li key={i.email}>{i.name}（{i.email}）{ROLE_LABEL[i.role as Role]} — 期限 {i.expires_at}</li>)}</ul></section>}
+      {data.invites.length > 0 && <section className="card"><h2>招待中（まだ登録していない人）</h2>
+        <div className="table-wrap"><table>
+          <thead><tr><th>氏名</th><th>メール</th><th>権限</th><th>リンクの期限</th><th></th></tr></thead>
+          <tbody>{data.invites.map((i: any) => <tr key={i.email}>
+            <td>{i.name}</td><td>{i.email}</td><td>{ROLE_LABEL[i.role as Role]}</td><td className="nowrap">{i.expires_at}</td>
+            <td><button className="sm" onClick={async () => { if (confirm(`${i.email} に招待メールを送り直します。前のリンクは使えなくなります。`)) { setInv({ email: i.email, name: i.name, role: i.role }); setLink(null); await invite({ email: i.email, name: i.name, role: i.role }); } }}>招待メールを再送</button></td>
+          </tr>)}</tbody>
+        </table></div></section>}
       <p><Link to="/audit">操作ログを見る</Link></p>
     </>}
     {inv && <Modal title="ユーザーの招待" onClose={() => setInv(null)}>
       {link ? <>
-        <p>招待リンクを作成しました{data?.mailEnabled ? "" : ""}。メールが届かない場合は、このリンクを本人に安全な方法で伝えてください（7日間有効・1回限り）。</p>
-        <input readOnly value={link} onFocus={(e) => e.target.select()} className="mono" />
+        {link.sent
+          ? <p className="ok-text"><b>✓ 招待メールを {link.to} に送りました。</b></p>
+          : <p className="error-text"><b>招待メールを送れませんでした。</b><br />理由：{link.mailError}<br /><span className="muted small">「設定 → メール送信」を確認してから「招待メールを再送」を押すか、下のリンクを本人に安全な方法で伝えてください。</span></p>}
+        <p className="muted small">招待リンク（7日間有効・1回限り）。届かないときは迷惑メールフォルダも確認してもらってください。</p>
+        <input readOnly value={link.link} onFocus={(e) => e.target.select()} className="mono" />
         <div className="form-foot"><button className="primary" onClick={() => setInv(null)}>閉じる</button></div>
-      </> : <form onSubmit={async (e) => { e.preventDefault(); const r = await attempt(() => api.post("/users/invite", inv)); if (r) { setLink(r.link); reload(); } }}>
+      </> : <form onSubmit={async (e) => { e.preventDefault(); await invite(inv); }}>
         <div className="field-form"><div className="grid">
           <label>氏名<input required value={inv.name} onChange={(e) => setInv({ ...inv, name: e.target.value })} /></label>
-          <label>メールアドレス<input type="email" required value={inv.email} onChange={(e) => setInv({ ...inv, email: e.target.value })} /></label>
+          <label>メールアドレス（招待メールの宛先）<input type="email" required value={inv.email} onChange={(e) => setInv({ ...inv, email: e.target.value })} /></label>
           <label>権限<select value={inv.role} onChange={(e) => setInv({ ...inv, role: e.target.value })}>{(["member", "manager", "executive"] as Role[]).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select></label>
         </div></div>
         <div className="form-foot"><button type="button" onClick={() => setInv(null)}>キャンセル</button><button className="primary">招待する</button></div>

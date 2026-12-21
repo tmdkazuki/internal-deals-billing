@@ -45,7 +45,7 @@ export async function sendMailDetailed(env: Env, m: Mail): Promise<{ ok: boolean
   const from = await mailFrom(env, purpose);
   const replyTo = await mailReplyTo(env, purpose);
   if (!env.RESEND_API_KEY) return { ok: false, error: "RESEND_API_KEY が未設定です" };
-  if (!from) return { ok: false, error: `${MAIL_PURPOSE_LABEL[purpose]}の送信元アドレスが未設定です（設定画面の「メール送信」）` };
+  if (!from) return { ok: false, error: `送信元アドレスが未設定です（「設定 → メール送信」の「共通（既定）」か「${MAIL_PURPOSE_LABEL[purpose]}」に入力して保存してください）` };
   try {
     const res = await fetch(env.RESEND_API_URL || "https://api.resend.com/emails", {
       method: "POST",

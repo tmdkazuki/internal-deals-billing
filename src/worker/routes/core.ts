@@ -26,18 +26,21 @@ r.post("/users/invite", requireRole("executive"), async (c) => {
   const email = (b.email ?? "").trim().toLowerCase();
   if (!email || !b.name) throw new HttpError(400, "メールアドレスと氏名を入力してください");
   if (!["member", "manager", "executive"].includes(b.role)) throw new HttpError(400, "権限が不正です");
+  if (await first(c.env.DB, "SELECT id FROM users WHERE email = ?", email)) throw new HttpError(400, "このメールアドレスはすでに登録されています");
+  // 同じアドレスへの古い招待リンクは無効にする（再送したら最新のリンクだけが使える）
+  await run(c.env.DB, "UPDATE invites SET expires_at = datetime('now') WHERE email = ? AND used_at IS NULL AND expires_at > datetime('now')", email);
   const token = randomToken();
   await run(c.env.DB, "INSERT INTO invites (token_hash, email, name, role, expires_at, created_by) VALUES (?,?,?,?,datetime('now','+7 days'),?)",
     await sha256(token), email, b.name.trim(), b.role, c.get("user").id);
   const link = `${c.env.APP_URL || new URL(c.req.url).origin}/invite?token=${token}`;
-  const sent = await sendMail(c.env, {
+  const mail = await sendMailDetailed(c.env, {
     purpose: "invite",
     to: email,
     subject: `[${c.env.APP_NAME}] アカウントへの招待`,
     text: `${b.name} さん\n\n${c.get("user").name} さんから ${c.env.APP_NAME} に招待されました。\n7日以内に次のリンクからパスワードと2段階認証を設定してください。\n${link}\n`,
   });
-  await audit(c, "user.invite", "users", null, { email, role: b.role });
-  return c.json({ ok: true, link, sent });
+  await audit(c, "user.invite", "users", null, { email, role: b.role, mailed: mail.ok });
+  return c.json({ ok: true, link, to: email, sent: mail.ok, mailError: mail.ok ? null : mail.error });
 });
 
 r.patch("/users/:id", requireRole("executive"), async (c) => {
