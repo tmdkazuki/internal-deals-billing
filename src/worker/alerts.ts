@@ -184,6 +184,7 @@ export async function runDaily(env: Env, now = new Date()) {
     const mine = alerts.filter((a) => a.ownerIds.includes(u.id));
     if (!mine.length) continue;
     const ok = await sendMail(env, {
+      purpose: "alert",
       to: u.email,
       subject: `[${env.APP_NAME}] 期限アラート ${mine.length}件（${todayJST(now)}）`,
       text: `${u.name} さん\n\n担当分の期限アラートです。\n\n${mine.map(line).join("\n")}\n`,
@@ -194,6 +195,7 @@ export async function runDaily(env: Env, now = new Date()) {
   const unassigned = alerts.filter((a) => a.ownerIds.every((x) => x == null));
   if (s.alert_email) {
     await sendMail(env, {
+      purpose: "alert",
       to: s.alert_email,
       subject: `[${env.APP_NAME}] 期限アラートまとめ ${alerts.length}件`,
       text: `全体の期限アラート（担当未割当 ${unassigned.length}件を含む）\n\n${alerts.map(line).join("\n")}\n`,

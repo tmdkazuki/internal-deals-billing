@@ -191,6 +191,7 @@ auth.post("/forgot", async (c) => {
     const token = randomToken();
     await run(c.env.DB, "INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (?,?,?)", await sha256(token), u.id, iso(Date.now() + 3600_000));
     await sendMail(c.env, {
+      purpose: "reset",
       to: u.email,
       subject: `[${c.env.APP_NAME}] パスワード再設定`,
       text: `${u.name} さん\n\n次のリンクから1時間以内にパスワードを再設定してください。\n${c.env.APP_URL || new URL(c.req.url).origin}/reset?token=${token}\n\n心当たりがない場合はこのメールを破棄してください。`,

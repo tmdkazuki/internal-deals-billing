@@ -275,9 +275,14 @@ flowchart LR
 
 | 用途 | 対象のメール | 送信元の設定 | 返信先の設定 |
 |---|---|---|---|
-| 通知 | 招待・パスワード再設定・期限アラート・テスト | `mail_from`（空なら環境変数 `MAIL_FROM`） | `mail_reply_notice` |
-| 請求書 | 請求書の送付 | `mail_from_invoice`（空なら通知用） | `mail_reply_invoice` |
-| 契約書類 | 書類の送付（ファイル添付） | `mail_from_contract`（空なら通知用） | `mail_reply_contract` |
+| 共通（既定） | 各用途が空欄のとき | `mail_from`（空なら環境変数 `MAIL_FROM`） | `mail_reply_notice` |
+| 招待 | 招待メール（宛先：招待した人） | `mail_from_invite` | `mail_reply_invite` |
+| パスワード再設定 | 再設定リンク（宛先：本人） | `mail_from_reset` | `mail_reply_reset` |
+| 期限アラート | 毎朝のアラート（宛先：各担当者）とまとめ（宛先：設定のアラート用アドレス） | `mail_from_alert` | `mail_reply_alert` |
+| 請求書 | 請求書の送付（宛先：取引先の請求先） | `mail_from_invoice` | `mail_reply_invoice` |
+| 契約書類 | 書類の送付（ファイル添付、宛先は画面で入力） | `mail_from_contract` | `mail_reply_contract` |
+
+- 各用途の送信元・返信先が空欄なら、共通（`mail_from`・`mail_reply_notice`）を使う。
 
 - 送信元は、Resend で認証したドメイン（例 `mail.自社ドメイン`）のアドレスにする。@ の前は自由に分けられる（例 `billing@`・`contract@`）。
 - キーがないときは送らず、招待リンクなどは画面に表示する。

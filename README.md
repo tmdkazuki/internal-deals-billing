@@ -137,7 +137,7 @@ npm run cf:setup -- --url https://ses.example.co.jp --from "SES管理 <noreply@e
 2. Resend に表示される DNS レコード（TXT・MX など）を、ドメインを管理しているサービス（例：Xserver のサーバーパネル →「DNS レコード設定」）に追加し、Resend で Verify
 3. Resend の API Keys → Create API Key（Sending access）でキーを作成
 4. Cloudflare ダッシュボード → Workers & Pages → ses-manager → 設定 → 変数とシークレット → 追加 → 種類「シークレット」、名前 `RESEND_API_KEY`、値にキー
-5. アプリの「設定」→「メール送信」で、用途ごと（通知・請求書・契約書類）に送信元と返信先を入力して保存 →「テスト送信」で確認。例：通知 `SES管理 <noreply@mail.自社ドメイン>`、請求書 `〇〇株式会社 経理 <billing@mail.自社ドメイン>`、契約書類 `〇〇株式会社 契約担当 <contract@mail.自社ドメイン>`
+5. アプリの「設定」→「メール送信」で、用途ごと（共通・招待・パスワード再設定・期限アラート・請求書・契約書類）に送信元と返信先を入力して保存 →「テスト送信」で確認（空欄の用途は共通を使う）。例：共通 `SES管理 <noreply@mail.自社ドメイン>`、請求書 `〇〇株式会社 経理 <billing@mail.自社ドメイン>`、契約書類 `〇〇株式会社 契約担当 <contract@mail.自社ドメイン>`
 - Slack にアラートのまとめ：Incoming Webhook の URL を同じ画面でシークレット `SLACK_WEBHOOK_URL` として追加
 - メール未設定でも、招待リンクは画面に表示されるので手渡しで運用できます
 

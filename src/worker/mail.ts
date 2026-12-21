@@ -12,9 +12,11 @@ export interface Mail {
   purpose?: MailPurpose;
 }
 
-/** 用途。notice＝招待・パスワード再設定・アラート・テストなど */
-export type MailPurpose = "notice" | "invoice" | "contract";
-export const MAIL_PURPOSE_LABEL: Record<MailPurpose, string> = { notice: "通知", invoice: "請求書", contract: "契約書類" };
+/** 用途。notice＝共通（各用途が空欄のときに使う既定値） */
+export type MailPurpose = "notice" | "invite" | "reset" | "alert" | "invoice" | "contract";
+export const MAIL_PURPOSE_LABEL: Record<MailPurpose, string> = {
+  notice: "共通", invite: "招待", reset: "パスワード再設定", alert: "期限アラート", invoice: "請求書", contract: "契約書類",
+};
 
 async function setting(env: Env, key: string): Promise<string> {
   try {
@@ -23,15 +25,15 @@ async function setting(env: Env, key: string): Promise<string> {
   } catch { return ""; }
 }
 
-/** 送信元：用途ごとの設定 → 通知用の設定（mail_from） → wrangler.toml の MAIL_FROM */
+/** 送信元：用途ごとの設定 → 共通の設定（mail_from） → wrangler.toml の MAIL_FROM */
 export async function mailFrom(env: Env, purpose: MailPurpose = "notice"): Promise<string> {
   if (purpose !== "notice") { const v = await setting(env, `mail_from_${purpose}`); if (v) return v; }
   return (await setting(env, "mail_from")) || (env.MAIL_FROM || "").trim();
 }
 
-/** 返信先：用途ごとの設定（空なら付けない） */
+/** 返信先：用途ごとの設定 → 共通の返信先（どちらも空なら付けない） */
 export async function mailReplyTo(env: Env, purpose: MailPurpose = "notice"): Promise<string> {
-  return setting(env, `mail_reply_${purpose}`);
+  return (await setting(env, `mail_reply_${purpose}`)) || (purpose !== "notice" ? await setting(env, "mail_reply_notice") : "");
 }
 
 export async function mailEnabled(env: Env): Promise<boolean> {

@@ -31,6 +31,7 @@ r.post("/users/invite", requireRole("executive"), async (c) => {
     await sha256(token), email, b.name.trim(), b.role, c.get("user").id);
   const link = `${c.env.APP_URL || new URL(c.req.url).origin}/invite?token=${token}`;
   const sent = await sendMail(c.env, {
+    purpose: "invite",
     to: email,
     subject: `[${c.env.APP_NAME}] アカウントへの招待`,
     text: `${b.name} さん\n\n${c.get("user").name} さんから ${c.env.APP_NAME} に招待されました。\n7日以内に次のリンクからパスワードと2段階認証を設定してください。\n${link}\n`,
