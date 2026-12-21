@@ -166,7 +166,7 @@ export function DealDetail({ id }: { id: number }) {
         <td>{f.contacted_at ?? <span className="muted">期限 {f.contact_due}</span>}</td><td>{f.recorded_at ?? <span className="muted">期限 {f.record_due}</span>}</td>
         <td>{f.duties}</td><td>{f.headcount_plan}</td><td>{f.phase}</td><td>{f.impression}</td>
       </tr>)}</tbody></table></div>}
-    {tab === "docs" && <>{canEdit && <UploadButton dealId={id} companyId={d.client_company_id} onDone={reload} />}<DocumentList rows={data.documents} onChange={reload} /></>}
+    {tab === "docs" && <>{canEdit && <UploadButton dealId={id} companyId={d.client_company_id} onDone={reload} />}<DocumentList rows={data.documents} onChange={reload} canSend={canEdit} /></>}
   </Page>;
 }
 

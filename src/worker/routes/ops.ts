@@ -4,7 +4,7 @@ import { addMonths, atLeast, currentMonthJST, paymentDate, todayJST } from "../.
 import { invoiceHtml, type InvoiceView } from "../../shared/invoiceHtml";
 import { all, audit, first, getSettings, insert, pick, run, update } from "../db";
 import { HttpError, type AppEnv, type Ctx } from "../env";
-import { sendMail } from "../mail";
+import { sendMail, sendMailDetailed } from "../mail";
 import { aggregateByOwner, computeMonthly, dealScope, ensureMonth, loadMonthly, MONTHLY_SELECT, stripIncentive, type MonthlyRow } from "../monthly";
 import { collectAlerts, runDaily } from "../alerts";
 import { requireRole, } from "../auth";
@@ -123,7 +123,7 @@ r.get("/documents", async (c) => {
     where.push(`(x.deal_id IS NULL OR x.deal_id IN (SELECT d.id FROM deals d WHERE ${s.sql}))`); params.push(...s.params);
   }
   return c.json(await all(c.env.DB,
-    `SELECT x.id, x.doc_type, x.side, x.company_id, x.deal_id, x.status, x.signed_date, x.valid_from, x.valid_to, x.filename, x.size, x.notes, x.created_at,
+    `SELECT x.id, x.doc_type, x.side, x.company_id, x.deal_id, x.status, x.signed_date, x.valid_from, x.valid_to, x.filename, x.size, x.notes, x.created_at, x.sent_at, x.sent_to,
         c.name AS company_name, d.project_name, u.name AS uploaded_by_name
        FROM documents x LEFT JOIN companies c ON c.id = x.company_id LEFT JOIN deals d ON d.id = x.deal_id LEFT JOIN users u ON u.id = x.uploaded_by
       ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY x.created_at DESC LIMIT 500`, ...params));
@@ -170,6 +170,69 @@ r.get("/documents/:id/file", async (c) => {
       "Cache-Control": "private, no-store",
     },
   });
+});
+
+/** 書類をメールで送ってよいか：案件の書類は担当者とマネージャー以上、取引先だけの書類はマネージャー以上 */
+async function loadDocForSend(c: Ctx, id: number) {
+  const d = await first<any>(c.env.DB, "SELECT * FROM documents WHERE id = ?", id);
+  if (!d) throw new HttpError(404, "書類が見つかりません");
+  if (d.deal_id) await assertDealAccess(c, d.deal_id);
+  else if (!atLeast(c.get("user").role, "manager")) throw new HttpError(403, "取引先の書類を送れるのはマネージャー以上です");
+  return d;
+}
+
+/** 書類の送付メールの下書き（宛先・件名・本文の初期値） */
+r.get("/documents/:id/mail-draft", async (c) => {
+  const d = await loadDocForSend(c, idParam(c));
+  const s = await getSettings(c.env);
+  // 宛先：要員側なら要員会社（BP）、案件側なら案件会社。書類に取引先があればそれを優先
+  const deal = d.deal_id ? await first<any>(c.env.DB,
+    `SELECT d.project_name, d.client_contact, d.resource_contact, d.client_company_id, e.company_id AS bp_id, e.name AS engineer_name
+       FROM deals d LEFT JOIN engineers e ON e.id = d.engineer_id WHERE d.id = ?`, d.deal_id) : null;
+  const companyId = d.company_id ?? (d.side === "resource" ? deal?.bp_id : deal?.client_company_id) ?? null;
+  const co = companyId ? await first<any>(c.env.DB, "SELECT name, contact_name, contact_email FROM companies WHERE id = ?", companyId) : null;
+  const person = (d.side === "resource" ? deal?.resource_contact : deal?.client_contact) || co?.contact_name || "ご担当者";
+  const what = `${d.doc_type}${deal ? `（${deal.project_name}${d.side === "resource" && deal.engineer_name ? `／${deal.engineer_name}` : ""}）` : ""}`;
+  return c.json({
+    to: co?.contact_email ?? "",
+    subject: `【${d.doc_type}送付】${deal?.project_name ?? co?.name ?? ""}　${s.company_name || ""}`.trim(),
+    message: `${co?.name ?? ""} ${person} 様\n\nいつもお世話になっております。${s.company_name || ""}です。\n${what}をお送りいたします。\n添付ファイルをご確認のうえ、ご不明点があればご連絡ください。\n\nよろしくお願いいたします。`,
+    filename: d.filename, hasFile: !!d.r2_key, sentAt: d.sent_at, sentTo: d.sent_to,
+  });
+});
+
+/** 書類を添付してメールで送る（送信元・返信先は「契約書類」用の設定） */
+r.post("/documents/:id/send", async (c) => {
+  const id = idParam(c);
+  const d = await loadDocForSend(c, id);
+  const b = await c.req.json<{ to?: string; cc?: string; subject?: string; message?: string; markOnly?: boolean }>();
+  const to = (b.to ?? "").trim();
+  let mailed = false;
+  if (!b.markOnly) {
+    if (!to) throw new HttpError(400, "宛先メールアドレスを入力してください");
+    if (!d.r2_key) throw new HttpError(400, "この書類にはファイルがありません");
+    const obj = await c.env.FILES.get(d.r2_key);
+    if (!obj) throw new HttpError(404, "ファイルがありません");
+    const bytes = new Uint8Array(await obj.arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    const message = (b.message ?? "").trim();
+    const sent = await sendMailDetailed(c.env, {
+      purpose: "contract",
+      to: to.split(/[,\s]+/).filter(Boolean),
+      cc: b.cc ? b.cc.split(/[,\s]+/).filter(Boolean) : undefined,
+      subject: (b.subject ?? "").trim() || `【${d.doc_type}送付】`,
+      text: message,
+      html: `<p>${message.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\n/g, "<br>")}</p>`,
+      attachments: [{ filename: d.filename || "document", content: btoa(bin) }],
+    });
+    mailed = sent.ok;
+    if (!mailed) throw new HttpError(502, `メールを送れませんでした（${sent.error ?? "設定を確認してください"}）`);
+  }
+  await run(c.env.DB, "UPDATE documents SET sent_at = datetime('now'), sent_to = ?, status = CASE WHEN status = '未着手' THEN '送付済' ELSE status END WHERE id = ?",
+    b.markOnly ? "（手動送付）" : to, id);
+  await audit(c, "document.send", "documents", id, { to: b.markOnly ? null : to, mailed, doc_type: d.doc_type, filename: d.filename });
+  return c.json({ ok: true, mailed });
 });
 
 r.delete("/documents/:id", requireRole("manager"), async (c) => {
@@ -304,13 +367,15 @@ inv.post("/:id/send", async (c) => {
     if (!to) throw new HttpError(400, "送付先メールアドレスがありません");
     const s = await getSettings(c.env);
     const msg = b.message || `${company.billing_to || company.name} 御中\n\nいつもお世話になっております。${s.company_name}です。\n${invoice.month.replace("-", "年")}月分のご請求書をお送りいたします。\nご確認のほどよろしくお願いいたします。`;
-    mailed = await sendMail(c.env, {
+    const sent = await sendMailDetailed(c.env, {
+      purpose: "invoice",
       to, cc: b.cc ? b.cc.split(/[,\s]+/).filter(Boolean) : undefined,
       subject: `【ご請求書】${invoice.number}（${invoice.month.replace("-", "年")}月分）${s.company_name}`,
       text: `${msg}\n\nご請求金額：¥${invoice.total.toLocaleString("ja-JP")}\nお支払期限：${invoice.due_date}`,
       html: `<p>${msg.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\n/g, "<br>")}</p>${invoiceHtml(view)}`,
     });
-    if (!mailed) throw new HttpError(502, "メールを送れませんでした（RESEND_API_KEY・MAIL_FROM の設定を確認してください）。手動で送った場合は「送付済みにする」を使ってください");
+    mailed = sent.ok;
+    if (!mailed) throw new HttpError(502, `メールを送れませんでした（${sent.error ?? "設定を確認してください"}）。手動で送った場合は「送付済みにする」を使ってください`);
   }
   const today = todayJST();
   await run(c.env.DB, "UPDATE invoices SET status = 'sent', sent_at = datetime('now'), sent_to = ? WHERE id = ?", b.markOnly ? "（手動送付）" : to, id);

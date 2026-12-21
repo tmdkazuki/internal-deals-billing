@@ -2,7 +2,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| 版 | 1.0 |
+| 版 | 1.1 |
 | 作成日 | 2026-12-20 |
 | 関連資料 | [要件定義書](requirements.md)／[DB図](db-diagram.md)／[ER図](er-diagram.md) |
 
@@ -162,6 +162,7 @@ flowchart TD
 | | GET `/api/monthly/export?month=` | 全員（メンバーは担当分） | CSV |
 | フォロー | GET `/api/followups?month=`、PATCH `/api/followups/:id`、POST `/api/followups/:id/copy-prev` | 担当者・マネージャー | 一覧・記録・前月の写し |
 | 書類 | GET／POST `/api/documents`、GET `/api/documents/:id/file` | 全員（アップロードは担当者） | 一覧・アップロード・ダウンロード |
+| | GET `/api/documents/:id/mail-draft`、POST `/api/documents/:id/send` | 担当者・マネージャー（取引先だけの書類はマネージャー） | 送付メールの下書き・添付して送付 |
 | | DELETE `/api/documents/:id` | マネージャー | 削除 |
 | 請求書 | GET `/api/invoices`、GET `/api/invoices/candidates` | マネージャー | 一覧・請求候補 |
 | | POST `/api/invoices`、GET／PUT `/api/invoices/:id` | マネージャー | 作成・表示・明細編集 |
@@ -266,9 +267,19 @@ flowchart LR
 | 期限アラート | 各担当者 | 毎朝 9:00 |
 | アラートのまとめ | 設定のアラート用アドレス | 毎朝 9:00 |
 | 請求書 | 取引先の請求先メールアドレス | 請求書の「送付」 |
+| 契約書類（ファイル添付） | 画面で入力（初期値は相手の会社の担当者メール） | 書類の「メールで送付」 |
 | テストメール | 自分 | 設定画面のボタン |
 
-- Resend の API で送る。API キーは Cloudflare のシークレット `RESEND_API_KEY`、送信元は設定の `mail_from`（未設定なら環境変数 `MAIL_FROM`）。
+- Resend の API で送る。API キーは Cloudflare のシークレット `RESEND_API_KEY`。
+- 送信元（差出人）と返信先は用途ごとに設定する。
+
+| 用途 | 対象のメール | 送信元の設定 | 返信先の設定 |
+|---|---|---|---|
+| 通知 | 招待・パスワード再設定・期限アラート・テスト | `mail_from`（空なら環境変数 `MAIL_FROM`） | `mail_reply_notice` |
+| 請求書 | 請求書の送付 | `mail_from_invoice`（空なら通知用） | `mail_reply_invoice` |
+| 契約書類 | 書類の送付（ファイル添付） | `mail_from_contract`（空なら通知用） | `mail_reply_contract` |
+
+- 送信元は、Resend で認証したドメイン（例 `mail.自社ドメイン`）のアドレスにする。@ の前は自由に分けられる（例 `billing@`・`contract@`）。
 - キーがないときは送らず、招待リンクなどは画面に表示する。
 
 ## 9. ファイル保存

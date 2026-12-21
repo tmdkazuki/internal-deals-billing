@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
 import { todayJST } from "../../shared/calc";
 import { DOC_TYPES } from "../fields";
@@ -45,21 +45,61 @@ export function UploadButton({ dealId, companyId, onDone }: { dealId?: number; c
   </>;
 }
 
-export function DocumentList({ rows, onChange }: { rows: any[]; onChange: () => void }) {
+/** D1 の UTC 日時を日本時間の「YYYY-MM-DD HH:MM」に */
+const jst = (utc: string) => new Date(Date.parse(utc.replace(" ", "T") + "Z") + 9 * 3600000).toISOString().slice(0, 16).replace("T", " ");
+
+/** 書類をメールで送る（送信元は設定の「契約書類」用） */
+function SendDocument({ doc, onClose, onDone }: { doc: any; onClose: () => void; onDone: () => void }) {
+  const { data, error } = useApi<any>(`/documents/${doc.id}/mail-draft`);
+  const [v, setV] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (data) setV({ to: data.to, cc: "", subject: data.subject, message: data.message }); }, [data]);
+  const send = async (markOnly: boolean) => {
+    setBusy(true);
+    const r = await attempt(() => api.post(`/documents/${doc.id}/send`, markOnly ? { markOnly: true } : v), markOnly ? "送付済みにしました" : "送付しました");
+    setBusy(false);
+    if (r) { onDone(); onClose(); }
+  };
+  return <Modal title={`${doc.doc_type}の送付`} onClose={onClose}>
+    {!v ? <Loading error={error} /> : <div className="field-form"><div className="grid">
+      {data.sentAt && <p className="note wide">前回の送付：{jst(data.sentAt)}（{data.sentTo}）</p>}
+      <label className="wide">宛先メール（複数はカンマ区切り）<input type="email" multiple value={v.to} onChange={(e) => setV({ ...v, to: e.target.value })} /></label>
+      <label className="wide">CC（カンマ区切り）<input value={v.cc} onChange={(e) => setV({ ...v, cc: e.target.value })} /></label>
+      <label className="wide">件名<input value={v.subject} onChange={(e) => setV({ ...v, subject: e.target.value })} /></label>
+      <label className="wide">本文<textarea rows={8} value={v.message} onChange={(e) => setV({ ...v, message: e.target.value })} /></label>
+      <p className="wide muted small">添付：{data.filename ?? "（ファイルなし）"}。差出人・返信先は「設定 → メール送信」の「契約書類」のアドレスです。</p>
+    </div>
+      <div className="form-foot">
+        <button onClick={onClose}>キャンセル</button>
+        <button disabled={busy} onClick={() => send(true)}>送付済みにする（手動で送った）</button>
+        <button className="primary" disabled={busy || !data.hasFile} onClick={() => send(false)}>メールで送付</button>
+      </div></div>}
+  </Modal>;
+}
+
+/** canSend：書類を送れるか（案件の画面では担当者かどうか、書類一覧では権限から判断） */
+export function DocumentList({ rows, onChange, canSend }: { rows: any[]; onChange: () => void; canSend?: boolean }) {
   const can = useCan();
   const today = todayJST();
+  const [sending, setSending] = useState<any>(null);
+  const sendable = (d: any) => (canSend ?? true) && (can("manager") || !!d.deal_id);
   return <div className="table-wrap"><table>
-    <thead><tr><th>種類</th><th>側</th><th>取引先</th><th>案件</th><th>状態</th><th>締結日</th><th>有効期間</th><th>ファイル</th><th>メモ</th><th></th></tr></thead>
+    <thead><tr><th>種類</th><th>側</th><th>取引先</th><th>案件</th><th>状態</th><th>締結日</th><th>有効期間</th><th>ファイル</th><th>送付</th><th>メモ</th><th></th></tr></thead>
     <tbody>{rows.map((d) => <tr key={d.id}>
       <td>{d.doc_type}</td><td>{d.side === "client" ? "案件側" : d.side === "resource" ? "要員側" : ""}</td><td>{d.company_name}</td>
       <td>{d.deal_id && <Link to={`/deals/${d.deal_id}`}>{d.project_name ?? "案件"}</Link>}</td>
       <td><Badge kind={d.status === "締結済" ? "active" : d.status === "失効" ? "ended" : "soon"}>{d.status}</Badge></td><td>{d.signed_date}</td>
       <td className={d.valid_to && d.valid_to < today ? "error-text" : ""}>{d.valid_from ?? ""}{(d.valid_from || d.valid_to) && "〜"}{d.valid_to ?? ""}</td>
       <td>{d.filename ? <a href={`/api/documents/${d.id}/file`}>{d.filename}</a> : <span className="muted">なし</span>}</td>
+      <td className="small">{d.sent_at ? <span title={d.sent_to}>{jst(d.sent_at).slice(0, 10)} 送付済</span> : ""}</td>
       <td className="clip">{d.notes}</td>
-      <td>{can("manager") && <button className="sm danger" onClick={async () => { if (confirm("この書類を削除しますか？")) { await attempt(() => api.del(`/documents/${d.id}`), "削除しました"); onChange(); } }}>削除</button>}</td>
+      <td className="nowrap">{d.filename && (sendable(d)
+        ? <button className="sm" onClick={() => setSending(d)}>メールで送付</button>
+        : <button className="sm" disabled title="案件の書類は担当者とマネージャー以上、取引先の書類はマネージャー以上が送れます">送付（権限なし）</button>)}
+        {can("manager") && <button className="sm danger" onClick={async () => { if (confirm("この書類を削除しますか？")) { await attempt(() => api.del(`/documents/${d.id}`), "削除しました"); onChange(); } }}>削除</button>}</td>
     </tr>)}</tbody>
-  </table>{!rows.length && <p className="muted pad">書類はまだありません。</p>}</div>;
+  </table>{!rows.length && <p className="muted pad">書類はまだありません。</p>}
+    {sending && <SendDocument doc={sending} onClose={() => setSending(null)} onDone={onChange} />}</div>;
 }
 
 export default function Documents() {

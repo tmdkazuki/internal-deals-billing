@@ -8,15 +8,30 @@ export interface Mail {
   html?: string;
   cc?: string[];
   attachments?: { filename: string; content: string }[]; // content は base64
+  /** 用途：送信元・返信先を切り替える（既定は通知） */
+  purpose?: MailPurpose;
 }
 
-/** 送信元：設定画面の値 → wrangler.toml の MAIL_FROM */
-async function mailFrom(env: Env): Promise<string> {
+/** 用途。notice＝招待・パスワード再設定・アラート・テストなど */
+export type MailPurpose = "notice" | "invoice" | "contract";
+export const MAIL_PURPOSE_LABEL: Record<MailPurpose, string> = { notice: "通知", invoice: "請求書", contract: "契約書類" };
+
+async function setting(env: Env, key: string): Promise<string> {
   try {
-    const r = await env.DB.prepare("SELECT value FROM settings WHERE key = 'mail_from'").first<{ value: string }>();
-    if (r?.value?.trim()) return r.value.trim();
-  } catch {}
-  return (env.MAIL_FROM || "").trim();
+    const r = await env.DB.prepare("SELECT value FROM settings WHERE key = ?").bind(key).first<{ value: string }>();
+    return (r?.value ?? "").trim();
+  } catch { return ""; }
+}
+
+/** 送信元：用途ごとの設定 → 通知用の設定（mail_from） → wrangler.toml の MAIL_FROM */
+export async function mailFrom(env: Env, purpose: MailPurpose = "notice"): Promise<string> {
+  if (purpose !== "notice") { const v = await setting(env, `mail_from_${purpose}`); if (v) return v; }
+  return (await setting(env, "mail_from")) || (env.MAIL_FROM || "").trim();
+}
+
+/** 返信先：用途ごとの設定（空なら付けない） */
+export async function mailReplyTo(env: Env, purpose: MailPurpose = "notice"): Promise<string> {
+  return setting(env, `mail_reply_${purpose}`);
 }
 
 export async function mailEnabled(env: Env): Promise<boolean> {
@@ -24,15 +39,18 @@ export async function mailEnabled(env: Env): Promise<boolean> {
 }
 
 export async function sendMailDetailed(env: Env, m: Mail): Promise<{ ok: boolean; error?: string }> {
-  const from = await mailFrom(env);
+  const purpose = m.purpose ?? "notice";
+  const from = await mailFrom(env, purpose);
+  const replyTo = await mailReplyTo(env, purpose);
   if (!env.RESEND_API_KEY) return { ok: false, error: "RESEND_API_KEY が未設定です" };
-  if (!from) return { ok: false, error: "送信元アドレスが未設定です（設定画面の「送信元メールアドレス」）" };
+  if (!from) return { ok: false, error: `${MAIL_PURPOSE_LABEL[purpose]}の送信元アドレスが未設定です（設定画面の「メール送信」）` };
   try {
-    const res = await fetch("https://api.resend.com/emails", {
+    const res = await fetch(env.RESEND_API_URL || "https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
       body: JSON.stringify({
         from, to: Array.isArray(m.to) ? m.to : [m.to], cc: m.cc, subject: m.subject, text: m.text, html: m.html, attachments: m.attachments,
+        reply_to: replyTo ? replyTo.split(/[,\s]+/).filter(Boolean) : undefined,
       }),
     });
     if (!res.ok) {

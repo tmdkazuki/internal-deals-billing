@@ -4,7 +4,7 @@ import { atLeast, currentMonthJST } from "../../shared/calc";
 import { randomToken, sha256 } from "../crypto";
 import { all, audit, first, getSettings, insert, pick, run, update } from "../db";
 import { HttpError, type AppEnv, type Ctx } from "../env";
-import { mailEnabled, sendMail, sendMailDetailed } from "../mail";
+import { MAIL_PURPOSE_LABEL, mailEnabled, mailFrom, sendMail, sendMailDetailed, type MailPurpose } from "../mail";
 import { computeMonthly, dealScope, MONTHLY_SELECT, stripIncentive, type MonthlyRow } from "../monthly";
 import { requireRole } from "../auth";
 
@@ -205,7 +205,7 @@ r.get("/deals/:id", async (c) => {
   const d = await assertDealView(c, idParam(c));
   const monthly = (await all<MonthlyRow>(c.env.DB, `${MONTHLY_SELECT} WHERE m.deal_id = ? ORDER BY m.month DESC`, d.id)).map(computeMonthly).map(stripIncentive);
   const followups = await all(c.env.DB, "SELECT f.*, u.name AS owner_name FROM followups f LEFT JOIN users u ON u.id = f.owner_id WHERE f.deal_id = ? ORDER BY f.month DESC, f.side", d.id);
-  const documents = await all(c.env.DB, "SELECT id, doc_type, side, status, signed_date, valid_from, valid_to, filename, size, notes, created_at FROM documents WHERE deal_id = ? OR (deal_id IS NULL AND company_id IN (?, (SELECT company_id FROM engineers WHERE id = ?))) ORDER BY created_at DESC", d.id, d.client_company_id, d.engineer_id);
+  const documents = await all(c.env.DB, "SELECT id, deal_id, doc_type, side, status, signed_date, valid_from, valid_to, filename, size, notes, created_at, sent_at, sent_to FROM documents WHERE deal_id = ? OR (deal_id IS NULL AND company_id IN (?, (SELECT company_id FROM engineers WHERE id = ?))) ORDER BY created_at DESC", d.id, d.client_company_id, d.engineer_id);
   return c.json({ deal: stripIncentive(d), monthly, followups, documents });
 });
 
@@ -352,13 +352,17 @@ r.get("/settings", async (c) => c.json({ ...(await getSettings(c.env)), _mailEna
 /** テストメールを自分宛てに送る */
 r.post("/settings/test-mail", requireRole("executive"), async (c) => {
   const user = c.get("user");
+  const b = await c.req.json<{ purpose?: MailPurpose }>().catch(() => ({} as { purpose?: MailPurpose }));
+  const purpose: MailPurpose = b.purpose && b.purpose in MAIL_PURPOSE_LABEL ? b.purpose : "notice";
+  const label = MAIL_PURPOSE_LABEL[purpose];
   const r2 = await sendMailDetailed(c.env, {
+    purpose,
     to: user.email,
-    subject: `[${c.env.APP_NAME}] テストメール`,
-    text: `${user.name} さん\n\nメール送信の設定は正常です。\n期限アラート・招待・請求書の送付にこの設定が使われます。\n${c.env.APP_URL || ""}`,
+    subject: `[${c.env.APP_NAME}] テストメール（${label}用）`,
+    text: `${user.name} さん\n\n「${label}」用のメール送信の設定は正常です。\nこのメールの差出人・返信先が、${label}のメールで使われます。\n${c.env.APP_URL || ""}`,
   });
   if (!r2.ok) throw new HttpError(502, `送信できませんでした：${r2.error}`);
-  return c.json({ ok: true, to: user.email });
+  return c.json({ ok: true, to: user.email, from: await mailFrom(c.env, purpose) });
 });
 r.put("/settings", requireRole("executive"), async (c) => {
   const b = await c.req.json<Record<string, string>>();

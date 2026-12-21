@@ -57,6 +57,13 @@ const SETTING_FIELDS: [string, string, string?][] = [
   ["alert_email", "アラートまとめの送信先メール（任意）"],
 ];
 
+/** 用途・表示名・説明・送信元の設定キー・返信先の設定キー */
+const MAIL_ROWS: [string, string, string, string, string][] = [
+  ["notice", "通知", "招待・パスワード再設定・期限アラート", "mail_from", "mail_reply_notice"],
+  ["invoice", "請求書", "請求書の送付", "mail_from_invoice", "mail_reply_invoice"],
+  ["contract", "契約書類", "契約書・注文書などの送付", "mail_from_contract", "mail_reply_contract"],
+];
+
 export function Settings() {
   const { data, error, reload } = useApi<any>("/settings");
   const can = useCan();
@@ -68,21 +75,24 @@ export function Settings() {
   return <Page title="設定" sub={editable ? "経営メンバーのみ変更できます。期限の既定値は、次に作成する月次行から反映されます。" : "設定の変更は経営メンバーのみです。"}
     actions={<><Link to="/account" className="btn">自分のアカウント</Link>
       {editable && <button onClick={async () => { const r = await attempt(() => api.post("/alerts/run")); if (r) toast(`当月の月次行を作成し、アラート ${r.alerts}件を処理しました（メール送信 ${r.mails ?? 0}件）`); }}>アラートを今すぐ送る</button>}
-      {editable && <button className="primary" onClick={async () => { const body: any = {}; for (const [k] of SETTING_FIELDS) body[k] = v[k]; body.mail_from = v.mail_from ?? ""; if (await attempt(() => api.put("/settings", body), "保存しました")) reload(); }}>保存</button>}</>}>
+      {editable && <button className="primary" onClick={async () => { const body: any = {}; for (const [k] of SETTING_FIELDS) body[k] = v[k]; for (const [, , , f, r] of MAIL_ROWS) { body[f] = v[f] ?? ""; body[r] = v[r] ?? ""; } if (await attempt(() => api.put("/settings", body), "保存しました")) reload(); }}>保存</button>}</>}>
     <section className="card">
       <h2>メール送信</h2>
-      <p className="note">招待・パスワード再設定・毎朝の期限アラート・請求書の送付に使います（Resend 経由）。</p>
+      <p className="note">用途ごとに送信元（差出人）と返信先を分けられます。送信元は Resend で認証したドメインのアドレスにしてください（例：<code>billing@mail.自社ドメイン</code>）。請求書・契約書類の送信元が空欄なら、通知用の送信元を使います。</p>
       <dl>
         <dt>API キー</dt><dd>{v._hasMailKey ? <span className="ok-text">登録済み</span> : <span className="error-text">未登録（Cloudflare の Workers 設定で RESEND_API_KEY を追加）</span>}</dd>
         <dt>状態</dt><dd>{v._mailEnabled ? <span className="ok-text">送信できます</span> : <span className="error-text">送信できません</span>}</dd>
       </dl>
-      <div className="field-form"><div className="grid" style={{ marginTop: 10 }}>
-        <label className="wide">送信元メールアドレス（Resend で認証したドメインのアドレス）
-          <input disabled={!editable} placeholder={v._envMailFrom || "例：SES管理 <noreply@mail.example.co.jp>"} value={v.mail_from ?? ""} onChange={(e) => setV({ ...v, mail_from: e.target.value })} />
-        </label>
-      </div></div>
-      {editable && <p style={{ marginTop: 10 }}><button onClick={async () => { const r = await attempt(() => api.post("/settings/test-mail")); if (r) toast(`${r.to} にテストメールを送りました`); }}>自分宛てにテストメールを送る</button>
-        <span className="muted small">（送信元を変えたら先に「保存」）</span></p>}
+      <div className="table-wrap" style={{ marginTop: 10 }}><table>
+        <thead><tr><th>用途</th><th>送信元（差出人）</th><th>返信先（任意）</th><th></th></tr></thead>
+        <tbody>{MAIL_ROWS.map(([purpose, label, hint, fromKey, replyKey]) => <tr key={purpose}>
+          <td className="nowrap"><b>{label}</b><div className="muted small">{hint}</div></td>
+          <td><input disabled={!editable} placeholder={purpose === "notice" ? (v._envMailFrom || "例：SES管理 <noreply@mail.example.co.jp>") : `空欄なら通知用（${v.mail_from || v._envMailFrom || "未設定"}）`} value={v[fromKey] ?? ""} onChange={(e) => setV({ ...v, [fromKey]: e.target.value })} /></td>
+          <td><input disabled={!editable} placeholder="例：keiri@example.co.jp" value={v[replyKey] ?? ""} onChange={(e) => setV({ ...v, [replyKey]: e.target.value })} /></td>
+          <td>{editable && <button className="sm" onClick={async () => { const r = await attempt(() => api.post("/settings/test-mail", { purpose })); if (r) toast(`${r.to} に送りました（差出人：${r.from}）`); }}>テスト送信</button>}</td>
+        </tr>)}</tbody>
+      </table></div>
+      <p className="muted small" style={{ marginTop: 6 }}>テスト送信は自分宛てに届きます。アドレスを変えたら、先に右上の「保存」を押してください。</p>
     </section>
     <div className="field-form"><fieldset><legend>自社・請求書・期限</legend><div className="grid">
       {SETTING_FIELDS.map(([k, label, t]) => <label key={k} className={t === "textarea" ? "wide" : ""}>{label}

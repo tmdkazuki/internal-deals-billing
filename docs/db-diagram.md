@@ -2,7 +2,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| 版 | 1.0（マイグレーション 0001〜0003 適用後） |
+| 版 | 1.1（マイグレーション 0001〜0004 適用後） |
 | 作成日 | 2026-12-20 |
 | DB | Cloudflare D1（SQLite） |
 | 関連資料 | [要件定義書](requirements.md)／[基本設計書](basic-design.md)／[ER図](er-diagram.md) |
@@ -259,6 +259,8 @@ erDiagram
     text notes "備考"
     integer uploaded_by FK "登録者"
     text created_at "作成日時"
+    text sent_at "メール送付日時"
+    text sent_to "送付先（手動送付なら「（手動送付）」）"
   }
   invoices {
     integer id PK "請求書ID"
@@ -601,6 +603,8 @@ erDiagram
 | notes | TEXT |  |  |  |  | 備考 |
 | uploaded_by | INTEGER |  |  |  | → users.id | 登録者 |
 | created_at | TEXT |  | ○ | datetime('now') |  | 作成日時 |
+| sent_at | TEXT |  |  |  |  | メール送付日時 |
+| sent_to | TEXT |  |  |  |  | 送付先（手動送付なら「（手動送付）」） |
 
 ### <a id="invoices"></a>invoices（請求書）
 
@@ -747,7 +751,10 @@ erDiagram
 | renewal_alert_days | 45 | 契約終了の何日前から更新アラートを出すか |
 | soon_days | 3 | 期限の何日前から「まもなく」と出すか |
 | alert_email | 空 | アラートのまとめの送信先 |
-| mail_from | 空 | メールの送信元（空なら環境変数 MAIL_FROM） |
+| mail_from | 空 | 通知（招待・再設定・アラート）の送信元。空なら環境変数 MAIL_FROM |
+| mail_reply_notice | 空 | 通知の返信先（任意） |
+| mail_from_invoice／mail_reply_invoice | 空 | 請求書の送信元／返信先（送信元が空なら通知用を使う） |
+| mail_from_contract／mail_reply_contract | 空 | 契約書類の送信元／返信先（送信元が空なら通知用を使う） |
 | default_sales_incentive_rate | 0 | インセン率の既定値（案件側） |
 | default_resource_incentive_rate | 0 | インセン率の既定値（要員側） |
 
@@ -777,3 +784,4 @@ erDiagram
 | 0001_init.sql | 初期作成 |
 | 0002_incentive_rates_support_fee_site.sql | 個人のインセン率（users）、案件ごとのインセン率の上書き・支援費の支払いサイト（deals）、インセン既定値・送信元の設定 |
 | 0003_deal_trash_created_by.sql | 案件の登録者（deals.created_by）、削除した案件（deleted_deals） |
+| 0004_mail_senders_document_send.sql | 用途ごとの送信元・返信先の設定、書類のメール送付の記録（documents.sent_at・sent_to） |

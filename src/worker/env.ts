@@ -9,6 +9,8 @@ export interface Env {
   APP_URL: string;
   MAIL_FROM: string;
   RESEND_API_KEY?: string;
+  /** ローカルの動作確認用に送信先 API を差し替える（本番では設定しない） */
+  RESEND_API_URL?: string;
   SLACK_WEBHOOK_URL?: string;
 }
 
