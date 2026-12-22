@@ -119,9 +119,9 @@ export const STATUS_LABEL: Record<string, string> = { planned: "予定", active:
 export const INVOICE_STATUS: Record<string, string> = { draft: "下書き", issued: "発行済", sent: "送付済", paid: "入金済", void: "取消" };
 
 // ---------------- 汎用フォーム ----------------
-export type FieldType = "text" | "textarea" | "number" | "yen" | "percent" | "date" | "month" | "email" | "select" | "user" | "client" | "company" | "bp" | "engineer" | "checkbox";
+export type FieldType = "text" | "textarea" | "number" | "yen" | "percent" | "date" | "time" | "month" | "email" | "select" | "user" | "client" | "company" | "bp" | "engineer" | "checkbox";
 export interface FieldDef { key: string; label: string; type?: FieldType; options?: string[] | [string, string][]; hint?: string; wide?: boolean; minRole?: Role; required?: boolean; placeholder?: string }
-export interface FieldGroup { title: string; fields: FieldDef[]; note?: string }
+export interface FieldGroup { title: string; fields: FieldDef[]; note?: string; cols?: number }
 
 /** 選択肢に無いものをその場で登録する小さな入力欄 */
 function InlineCreate({ label, onCreate, onCancel }: { label: string; onCreate: (name: string) => Promise<void>; onCancel: () => void }) {
@@ -147,7 +147,7 @@ export function FieldInput({ f, value, onChange, disabled, all, patch }: { f: Fi
     case "textarea": return <textarea {...common} rows={3} value={v} onChange={(e) => onChange(e.target.value)} />;
     case "number": case "yen": return <input {...common} type="number" step={t === "yen" ? 1 : "any"} value={v} onChange={(e) => onChange(num(e.target.value))} className={t === "yen" ? "num" : ""} />;
     case "percent": return <div className="suffix"><input {...common} type="number" step="0.1" value={value == null || value === "" ? "" : Math.round(Number(value) * 10000) / 100} onChange={(e) => onChange(e.target.value === "" ? null : Number(e.target.value) / 100)} /><span>%</span></div>;
-    case "date": case "month": case "email": return <input {...common} type={t} value={v} onChange={(e) => onChange(e.target.value || null)} />;
+    case "date": case "time": case "month": case "email": return <input {...common} type={t} value={v} onChange={(e) => onChange(e.target.value || null)} />;
     case "checkbox": return <input {...common} type="checkbox" checked={!!value} onChange={(e) => onChange(e.target.checked ? 1 : 0)} />;
     case "select": return <select {...common} value={v} onChange={(e) => onChange(e.target.value || null)}>
       <option value="">—</option>
@@ -205,7 +205,7 @@ export function FieldForm({ groups, value, onChange }: { groups: FieldGroup[]; v
     {groups.map((g) => <fieldset key={g.title}>
       <legend>{g.title}</legend>
       {g.note && <p className="note">{g.note}</p>}
-      <div className="grid">
+      <div className={g.cols ? `grid cols-${g.cols}` : "grid"}>
         {g.fields.map((f) => {
           const locked = f.minRole ? !can(f.minRole) : false;
           return <label key={f.key} className={`${f.wide || f.type === "textarea" ? "wide" : ""} ${f.type === "checkbox" ? "check" : ""}`} htmlFor={`f-${f.key}`}>

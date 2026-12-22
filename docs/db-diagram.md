@@ -199,12 +199,16 @@ erDiagram
     integer created_by FK "登録者（メンバーの削除可否に使う）"
     integer due_report_received_offset "作業報告書の受領期限（何ヶ月後・空=既定）"
     integer due_report_received_day "作業報告書の受領期限の日（31=末日・空=既定）"
+    text due_report_received_time "作業報告書の受領期限の時刻 HH:MM（空=指定なし）"
     integer due_report_sent_offset "作業報告書の送付期限（何ヶ月後・空=既定）"
     integer due_report_sent_day "作業報告書の送付期限の日（31=末日・空=既定）"
+    text due_report_sent_time "作業報告書の送付期限の時刻 HH:MM（空=指定なし）"
     integer due_bp_invoice_offset "BP請求書の受領期限（何ヶ月後・空=既定）"
     integer due_bp_invoice_day "BP請求書の受領期限の日（31=末日・空=既定）"
+    text due_bp_invoice_time "BP請求書の受領期限の時刻 HH:MM（空=指定なし）"
     integer due_client_invoice_offset "顧客請求書の送付期限（何ヶ月後・空=既定）"
     integer due_client_invoice_day "顧客請求書の送付期限の日（31=末日・空=既定）"
+    text due_client_invoice_time "顧客請求書の送付期限の時刻 HH:MM（空=指定なし）"
   }
   monthly {
     integer id PK "月次ID"
@@ -228,6 +232,10 @@ erDiagram
     integer confirmed "入力確認"
     text notes "備考"
     text updated_at "更新日時"
+    text report_received_due_time "作業報告書 受領期限の時刻"
+    text report_sent_due_time "作業報告書 送付期限の時刻"
+    text bp_invoice_due_time "BP請求書 受領期限の時刻"
+    text client_invoice_due_time "顧客請求書 送付期限の時刻"
   }
   followups {
     integer id PK "フォローID"
@@ -452,6 +460,10 @@ erDiagram
 | notes | TEXT |  |  |  |  | 備考 |
 | created_at | TEXT |  | ○ | datetime('now') |  | 作成日時 |
 | updated_at | TEXT |  | ○ | datetime('now') |  | 更新日時 |
+| report_received_due_time | TEXT |  |  |  |  | 作業報告書の受領期限の時刻 HH:MM（案件の時刻から作成・個別に変更可） |
+| report_sent_due_time | TEXT |  |  |  |  | 作業報告書の送付期限の時刻 HH:MM（案件の時刻から作成・個別に変更可） |
+| bp_invoice_due_time | TEXT |  |  |  |  | BP請求書の受領期限の時刻 HH:MM（案件の時刻から作成・個別に変更可） |
+| client_invoice_due_time | TEXT |  |  |  |  | 顧客請求書の送付期限の時刻 HH:MM（案件の時刻から作成・個別に変更可） |
 
 ### <a id="engineers"></a>engineers（要員）
 
@@ -536,12 +548,16 @@ erDiagram
 | created_by | INTEGER |  |  |  | → users.id | 登録者（メンバーの削除可否に使う） |
 | due_report_received_offset | INTEGER |  |  |  |  | 作業報告書の受領期限（対象月の何ヶ月後・空なら設定の既定） |
 | due_report_received_day | INTEGER |  |  |  |  | 作業報告書の受領期限の日（31=末日・空なら設定の既定） |
+| due_report_received_time | TEXT |  |  |  |  | 作業報告書の受領期限の時刻 HH:MM（空なら時刻の指定なし） |
 | due_report_sent_offset | INTEGER |  |  |  |  | 作業報告書の送付期限（対象月の何ヶ月後・空なら設定の既定） |
 | due_report_sent_day | INTEGER |  |  |  |  | 作業報告書の送付期限の日（31=末日・空なら設定の既定） |
+| due_report_sent_time | TEXT |  |  |  |  | 作業報告書の送付期限の時刻 HH:MM（空なら時刻の指定なし） |
 | due_bp_invoice_offset | INTEGER |  |  |  |  | BP請求書の受領期限（対象月の何ヶ月後・空なら設定の既定） |
 | due_bp_invoice_day | INTEGER |  |  |  |  | BP請求書の受領期限の日（31=末日・空なら設定の既定） |
+| due_bp_invoice_time | TEXT |  |  |  |  | BP請求書の受領期限の時刻 HH:MM（空なら時刻の指定なし） |
 | due_client_invoice_offset | INTEGER |  |  |  |  | 顧客請求書の送付期限（対象月の何ヶ月後・空なら設定の既定） |
 | due_client_invoice_day | INTEGER |  |  |  |  | 顧客請求書の送付期限の日（31=末日・空なら設定の既定） |
+| due_client_invoice_time | TEXT |  |  |  |  | 顧客請求書の送付期限の時刻 HH:MM（空なら時刻の指定なし） |
 
 ### <a id="monthly"></a>monthly（月次）
 
@@ -804,4 +820,4 @@ erDiagram
 | 0003_deal_trash_created_by.sql | 案件の登録者（deals.created_by）、削除した案件（deleted_deals） |
 | 0004_mail_senders_document_send.sql | 用途ごとの送信元・返信先の設定、書類のメール送付の記録（documents.sent_at・sent_to） |
 | 0005_mail_senders_notice_split.sql | 招待・パスワード再設定・期限アラートの送信元・返信先の設定 |
-| 0006_deal_due_overrides.sql | 案件ごとの作業報告書・請求書の期限（deals.due_*_offset／due_*_day） |
+| 0006_deal_due_overrides.sql | 案件ごとの作業報告書・請求書の期限（deals.due_*_offset／due_*_day／due_*_time）、月次の期限の時刻（monthly.*_due_time） |

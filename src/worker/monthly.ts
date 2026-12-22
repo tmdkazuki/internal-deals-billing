@@ -33,14 +33,15 @@ export const DUE_KINDS = [
   { col: "bp_invoice", setting: "due_bp_invoice", def: 5, done: "bp_invoice_received_at" },
   { col: "client_invoice", setting: "due_client_invoice", def: 7, done: "client_invoice_sent_at" },
 ] as const;
-export const DEAL_DUE_FIELDS = DUE_KINDS.flatMap((k) => [`${k.setting}_offset`, `${k.setting}_day`]);
+export const DEAL_DUE_FIELDS = DUE_KINDS.flatMap((k) => [`${k.setting}_offset`, `${k.setting}_day`, `${k.setting}_time`]);
 
-/** 案件の上書き → 設定の既定値（翌月◯日）の順に、その月の期限日を決める */
-export function dueDatesFor(month: string, deal: Record<string, any>, s: Record<string, string>): Record<string, string> {
-  const out: Record<string, string> = {};
+/** 案件の上書き → 設定の既定値（翌月◯日）の順に、その月の期限日（と時刻）を決める */
+export function dueDatesFor(month: string, deal: Record<string, any>, s: Record<string, string>): Record<string, string | null> {
+  const out: Record<string, string | null> = {};
   for (const k of DUE_KINDS) {
     const off = deal[`${k.setting}_offset`];
     const day = deal[`${k.setting}_day`];
+    out[`${k.col}_due_time`] = deal[`${k.setting}_time`] || null;
     out[`${k.col}_due`] = dayOf(addMonths(month, off == null ? 1 : Number(off)), day == null ? (Number(s[k.setting]) || k.def) : Number(day));
   }
   return out;
@@ -63,11 +64,13 @@ export async function ensureMonth(env: Env, month: string): Promise<number> {
     const due = dueDatesFor(month, d, s);
     stmts.push(
       env.DB.prepare(
-        `INSERT OR IGNORE INTO monthly (deal_id, month, incentive_pay_month, report_received_due, report_sent_due, bp_invoice_due, client_invoice_due)
-         VALUES (?,?,?,?,?,?,?)`,
+        `INSERT OR IGNORE INTO monthly (deal_id, month, incentive_pay_month, report_received_due, report_sent_due, bp_invoice_due, client_invoice_due,
+           report_received_due_time, report_sent_due_time, bp_invoice_due_time, client_invoice_due_time)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
       ).bind(
         d.id, month, addMonths(month, d.incentive_pay_lag ?? 1),
         due.report_received_due, due.report_sent_due, due.bp_invoice_due, due.client_invoice_due,
+        due.report_received_due_time, due.report_sent_due_time, due.bp_invoice_due_time, due.client_invoice_due_time,
       ),
       env.DB.prepare(
         `INSERT OR IGNORE INTO followups (deal_id, month, side, owner_id, contact_person, contact_due, record_due) VALUES (?,?,?,?,?,?,?)`,
@@ -85,10 +88,10 @@ export interface MonthlyRow {
   id: number; deal_id: number; month: string; work_hours: number | null;
   sales_amount: number | null; cost_amount: number | null; extra_cost: number; support_fee: number | null;
   incentive_pay_month: string | null;
-  report_received_at: string | null; report_received_due: string | null;
-  report_sent_at: string | null; report_sent_due: string | null;
-  bp_invoice_received_at: string | null; bp_invoice_due: string | null;
-  client_invoice_sent_at: string | null; client_invoice_due: string | null;
+  report_received_at: string | null; report_received_due: string | null; report_received_due_time: string | null;
+  report_sent_at: string | null; report_sent_due: string | null; report_sent_due_time: string | null;
+  bp_invoice_received_at: string | null; bp_invoice_due: string | null; bp_invoice_due_time: string | null;
+  client_invoice_sent_at: string | null; client_invoice_due: string | null; client_invoice_due_time: string | null;
   invoice_id: number | null; confirmed: number; notes: string | null;
   // deal 側
   project_name: string; code: string | null; status: string;

@@ -17,10 +17,11 @@ export interface Alert {
   link: string;
 }
 
-function levelOf(due: string | null | undefined, today: string, soonDays: number): AlertLevel | null {
+function levelOf(due: string | null | undefined, today: string, soonDays: number, dueTime?: string | null, nowTime?: string): AlertLevel | null {
   if (!due) return null;
   const d = daysBetween(today, due);
   if (d < 0) return "overdue";
+  if (d === 0 && dueTime && nowTime && nowTime >= dueTime) return "overdue";
   if (d === 0) return "today";
   if (d <= soonDays) return "soon";
   return null;
@@ -30,6 +31,7 @@ function levelOf(due: string | null | undefined, today: string, soonDays: number
 export async function collectAlerts(env: Env, user?: SessionUser, now = new Date()): Promise<Alert[]> {
   const s = await getSettings(env);
   const today = todayJST(now);
+  const nowTime = new Date(now.getTime() + 9 * 3600 * 1000).toISOString().slice(11, 16);
   const soon = Number(s.soon_days) || 3;
   const renewalDays = Number(s.renewal_alert_days) || 45;
   const billingUser = s.billing_user_id ? Number(s.billing_user_id) : null;
@@ -48,16 +50,16 @@ export async function collectAlerts(env: Env, user?: SessionUser, now = new Date
     const r = computeMonthly(r0);
     const name = `${r.project_name}／${r.engineer_name ?? "要員未設定"}（${r.month}）`;
     const link = `/monthly?month=${r.month}#m${r.id}`;
-    const tasks: [string, string | null, string | null, boolean, (number | null)[]][] = [
-      ["作業報告書の受領（要員側→弊社）", r.report_received_at, r.report_received_due, true, [r.resource_owner_id]],
-      ["作業報告書の送付（弊社→案件側）", r.report_sent_at, r.report_sent_due, !!r.report_send_required, [r.sales_owner_id]],
-      ["BP請求書の受領（BP→経理）", r.bp_invoice_received_at, r.bp_invoice_due, !!r.bp_name, [r.resource_owner_id, billingUser]],
-      ["顧客への請求書発行・送付", r.client_invoice_sent_at, r.client_invoice_due, true, [billingUser ?? r.sales_owner_id]],
+    const tasks: [string, string | null, string | null, string | null, boolean, (number | null)[]][] = [
+      ["作業報告書の受領（要員側→弊社）", r.report_received_at, r.report_received_due, r.report_received_due_time, true, [r.resource_owner_id]],
+      ["作業報告書の送付（弊社→案件側）", r.report_sent_at, r.report_sent_due, r.report_sent_due_time, !!r.report_send_required, [r.sales_owner_id]],
+      ["BP請求書の受領（BP→経理）", r.bp_invoice_received_at, r.bp_invoice_due, r.bp_invoice_due_time, !!r.bp_name, [r.resource_owner_id, billingUser]],
+      ["顧客への請求書発行・送付", r.client_invoice_sent_at, r.client_invoice_due, r.client_invoice_due_time, true, [billingUser ?? r.sales_owner_id]],
     ];
-    for (const [label, done, due, required, owners] of tasks) {
+    for (const [label, done, due, dueTime, required, owners] of tasks) {
       if (!required || done) continue;
-      const lv = levelOf(due, today, soon);
-      if (lv) out.push({ level: lv, category: "経理", title: label, detail: name, due, dealId: r.deal_id, ownerIds: owners, link });
+      const lv = levelOf(due, today, soon, dueTime, nowTime);
+      if (lv) out.push({ level: lv, category: "経理", title: label, detail: name, due: dueTime ? `${due} ${dueTime}` : due, dealId: r.deal_id, ownerIds: owners, link });
     }
   }
 

@@ -84,16 +84,21 @@ export const DEAL_GROUPS: FieldGroup[] = [
   },
   {
     title: "作業報告書・請求書の期限（毎月）",
-    note: "対象月に対して「何ヶ月後の何日」かを選びます。「—」のままなら設定画面の既定（翌月◯日）を使います。変更すると、まだ済んでいない月の期限も引き直します。",
+    cols: 3,
+    note: "対象月に対して「何ヶ月後の何日」かを選びます。「—」のままなら設定画面の既定（翌月◯日）を使います。時刻は任意です（入れると、その時刻を過ぎた時点で「期限超過」になります）。変更すると、まだ済んでいない月の期限も引き直します。",
     fields: [
       { key: "due_report_received_offset", label: "作業報告書の受領（要員側→弊社）", type: "select", options: offsets },
       { key: "due_report_received_day", label: "受領期限の日", type: "select", options: days },
+      { key: "due_report_received_time", label: "受領期限の時刻", type: "time" },
       { key: "due_report_sent_offset", label: "作業報告書の送付（弊社→案件側）", type: "select", options: offsets },
       { key: "due_report_sent_day", label: "送付期限の日", type: "select", options: days },
+      { key: "due_report_sent_time", label: "送付期限の時刻", type: "time" },
       { key: "due_bp_invoice_offset", label: "BP請求書の受領（BP→弊社）", type: "select", options: offsets },
       { key: "due_bp_invoice_day", label: "受領期限の日", type: "select", options: days },
+      { key: "due_bp_invoice_time", label: "受領期限の時刻", type: "time" },
       { key: "due_client_invoice_offset", label: "顧客への請求書の送付", type: "select", options: offsets },
       { key: "due_client_invoice_day", label: "送付期限の日", type: "select", options: days },
+      { key: "due_client_invoice_time", label: "送付期限の時刻", type: "time" },
     ],
   },
   {

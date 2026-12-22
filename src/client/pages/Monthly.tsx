@@ -4,15 +4,16 @@ import { currentMonthJST, todayJST, yen } from "../../shared/calc";
 import { attempt, FieldForm, Link, Loading, Modal, Money, MonthPicker, Page, navigate, useApi, useCan, useLocation, type FieldGroup } from "../ui";
 
 /** 完了チェック（チェックで今日の日付が入る）＋期限表示 */
-export function DoneCell({ done: saved, due, onChange, na }: { done: string | null; due: string | null; onChange: (v: string | null) => void; na?: boolean }) {
+export function DoneCell({ done: saved, due, dueTime, onChange, na }: { done: string | null; due: string | null; dueTime?: string | null; onChange: (v: string | null) => void; na?: boolean }) {
   const [done, setDone] = useState(saved);
   useEffect(() => setDone(saved), [saved]);
   if (na) return <span className="muted small">不要</span>;
   const today = todayJST();
-  const cls = done ? "done" : due && due < today ? "overdue" : due === today ? "today" : "";
-  return <label className={`done-cell ${cls}`} title={due ? `期限 ${due}` : ""}>
+  const nowTime = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(11, 16);
+  const cls = done ? "done" : due && (due < today || (due === today && dueTime && nowTime >= dueTime)) ? "overdue" : due === today ? "today" : "";
+  return <label className={`done-cell ${cls}`} title={due ? `期限 ${due}${dueTime ? " " + dueTime : ""}` : ""}>
     <input type="checkbox" checked={!!done} onChange={(e) => { const v = e.target.checked ? today : null; setDone(v); onChange(v); }} />
-    <span>{done ? done.slice(5) : due ? `〜${due.slice(5)}` : ""}</span>
+    <span>{done ? done.slice(5) : due ? `〜${due.slice(5)}${dueTime ? " " + dueTime : ""}` : ""}</span>
   </label>;
 }
 
@@ -27,12 +28,16 @@ const EDIT_GROUPS: FieldGroup[] = [
   { title: "経理（日付＝完了日）", fields: [
     { key: "report_received_at", label: "作業報告書受領（要員側→弊社）", type: "date" },
     { key: "report_received_due", label: "報告書受領期限", type: "date" },
+    { key: "report_received_due_time", label: "報告書受領期限（時刻）", type: "time" },
     { key: "report_sent_at", label: "作業報告書送付（弊社→案件側）", type: "date" },
     { key: "report_sent_due", label: "報告書送付期限", type: "date" },
+    { key: "report_sent_due_time", label: "報告書送付期限（時刻）", type: "time" },
     { key: "bp_invoice_received_at", label: "BP請求書受領（BP→経理）", type: "date" },
     { key: "bp_invoice_due", label: "BP請求書受領期限", type: "date" },
+    { key: "bp_invoice_due_time", label: "BP請求書受領期限（時刻）", type: "time" },
     { key: "client_invoice_sent_at", label: "請求書送付（弊社→案件側）", type: "date" },
     { key: "client_invoice_due", label: "顧客請求書 発行・送付期限", type: "date" },
+    { key: "client_invoice_due_time", label: "顧客請求書 期限（時刻）", type: "time" },
     { key: "confirmed", label: "入力確認済み", type: "checkbox" },
     { key: "notes", label: "メモ", type: "textarea" },
   ] },
@@ -82,11 +87,11 @@ export default function Monthly() {
           <td className="r"><Money v={r.calc_support_fee + (r.extra_cost || 0)} /></td>
           <td className="r b"><Money v={r.profit.grossProfit} sign /></td>
           <td className="r"><Money v={r.profit.salesSideProfit} sign /></td><td className="r"><Money v={r.profit.resourceSideProfit} sign /></td>
-          <td><DoneCell done={r.report_received_at} due={r.report_received_due} onChange={(v) => patch(r.id, { report_received_at: v })} /></td>
-          <td><DoneCell na={!r.report_send_required} done={r.report_sent_at} due={r.report_sent_due} onChange={(v) => patch(r.id, { report_sent_at: v })} /></td>
-          <td><DoneCell na={!r.bp_name} done={r.bp_invoice_received_at} due={r.bp_invoice_due} onChange={(v) => patch(r.id, { bp_invoice_received_at: v })} /></td>
+          <td><DoneCell done={r.report_received_at} due={r.report_received_due} dueTime={r.report_received_due_time} onChange={(v) => patch(r.id, { report_received_at: v })} /></td>
+          <td><DoneCell na={!r.report_send_required} done={r.report_sent_at} due={r.report_sent_due} dueTime={r.report_sent_due_time} onChange={(v) => patch(r.id, { report_sent_at: v })} /></td>
+          <td><DoneCell na={!r.bp_name} done={r.bp_invoice_received_at} due={r.bp_invoice_due} dueTime={r.bp_invoice_due_time} onChange={(v) => patch(r.id, { bp_invoice_received_at: v })} /></td>
           <td>{r.invoice_id && can("manager") ? <Link to={`/invoices/${r.invoice_id}`}>{r.client_invoice_sent_at ? `送付 ${r.client_invoice_sent_at.slice(5)}` : "請求書あり"}</Link>
-            : <DoneCell done={r.client_invoice_sent_at} due={r.client_invoice_due} onChange={(v) => patch(r.id, { client_invoice_sent_at: v })} />}</td>
+            : <DoneCell done={r.client_invoice_sent_at} due={r.client_invoice_due} dueTime={r.client_invoice_due_time} onChange={(v) => patch(r.id, { client_invoice_sent_at: v })} />}</td>
           <td><input type="checkbox" checked={!!r.confirmed} onChange={(e) => patch(r.id, { confirmed: e.target.checked })} aria-label="入力確認" /></td>
           <td className="small">{r.open_tasks.length ? <span className="error-text" title={r.open_tasks.join("・")}>{r.open_tasks.length}件</span> : "—"}</td>
           <td><button className="sm" onClick={() => setEdit(r)}>詳細</button></td>

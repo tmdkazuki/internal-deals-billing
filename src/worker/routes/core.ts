@@ -141,9 +141,17 @@ const NOT_NULL_DEFAULTS: Record<string, unknown> = {
   renewal_status: "未確認", report_send_required: 0, status: "active",
 };
 
+/** 時刻の項目（*_time）は HH:MM だけ受け付ける */
+export function assertTimes(data: Record<string, unknown>) {
+  for (const [k, v] of Object.entries(data)) {
+    if (k.endsWith("_time") && v != null && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v))) throw new HttpError(400, "時刻は「17:00」のように入力してください");
+  }
+}
+
 function dealData(c: Ctx, body: any) {
   const data = pick(body, DEAL_FIELDS);
   for (const [k, v] of Object.entries(NOT_NULL_DEFAULTS)) if (k in data && data[k] == null) data[k] = v;
+  assertTimes(data);
   return data;
 }
 
@@ -250,8 +258,8 @@ r.put("/deals/:id", async (c) => {
     for (const m of rows) {
       const due = dueDatesFor(m.month, deal, s);
       for (const k of DUE_KINDS) {
-        if (!m[k.done] && m[`${k.col}_due`] !== due[`${k.col}_due`])
-          stmts.push(c.env.DB.prepare(`UPDATE monthly SET ${k.col}_due = ? WHERE id = ?`).bind(due[`${k.col}_due`], m.id));
+        if (!m[k.done] && (m[`${k.col}_due`] !== due[`${k.col}_due`] || (m[`${k.col}_due_time`] ?? null) !== due[`${k.col}_due_time`]))
+          stmts.push(c.env.DB.prepare(`UPDATE monthly SET ${k.col}_due = ?, ${k.col}_due_time = ? WHERE id = ?`).bind(due[`${k.col}_due`], due[`${k.col}_due_time`], m.id));
       }
     }
     if (stmts.length) await c.env.DB.batch(stmts);

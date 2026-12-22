@@ -8,7 +8,9 @@ import { sendMail, sendMailDetailed } from "../mail";
 import { aggregateByOwner, computeMonthly, dealScope, ensureMonth, loadMonthly, MONTHLY_SELECT, stripIncentive, type MonthlyRow } from "../monthly";
 import { collectAlerts, runDaily } from "../alerts";
 import { requireRole, } from "../auth";
-import { assertDealAccess } from "./core";
+import { assertDealAccess, assertTimes } from "./core";
+
+const dueText = (d: string | null, t: string | null) => (d ? (t ? `${d} ${t}` : d) : "");
 
 const r = new Hono<AppEnv>();
 const idParam = (c: Ctx) => Number(c.req.param("id"));
@@ -38,6 +40,7 @@ const MONTHLY_FIELDS = [
   "work_hours", "sales_amount", "cost_amount", "extra_cost", "support_fee",
   "report_received_at", "report_received_due", "report_sent_at", "report_sent_due",
   "bp_invoice_received_at", "bp_invoice_due", "client_invoice_sent_at", "client_invoice_due", "confirmed", "notes",
+  "report_received_due_time", "report_sent_due_time", "bp_invoice_due_time", "client_invoice_due_time",
 ] as const;
 const FINANCE_FIELDS = ["sales_amount", "cost_amount", "extra_cost", "support_fee"];
 
@@ -49,6 +52,7 @@ r.patch("/monthly/:id", async (c) => {
   if (!atLeast(c.get("user").role, "manager")) for (const k of FINANCE_FIELDS) delete data[k];
   if ("extra_cost" in data && data.extra_cost == null) data.extra_cost = 0;
   if ("confirmed" in data) data.confirmed = data.confirmed ? 1 : 0;
+  assertTimes(data);
   await update(c.env.DB, "monthly", idParam(c), data);
   await audit(c, "monthly.update", "monthly", idParam(c), data);
   const row = await first<MonthlyRow>(c.env.DB, `${MONTHLY_SELECT} WHERE m.id = ?`, idParam(c));
@@ -68,8 +72,8 @@ r.get("/monthly/export", async (c) => {
       x.sales_owner_name ?? "", x.resource_owner_name ?? "",
       x.work_hours ?? "", x.calc_sales, x.calc_cost, x.calc_support_fee, x.support_fee_payee ?? "", x.calc_support_fee ? paymentDate(x.month, x.support_fee_pay_offset, x.support_fee_pay_dom) : "", x.extra_cost,
       x.profit.grossProfit, x.profit.salesSideProfit, x.profit.resourceSideProfit,
-      x.report_received_at ?? "", x.report_received_due ?? "", x.report_sent_at ?? (x.report_send_required ? "" : "不要"), x.report_sent_due ?? "",
-      x.bp_invoice_received_at ?? "", x.bp_invoice_due ?? "", x.client_invoice_sent_at ?? "", x.client_invoice_due ?? "",
+      x.report_received_at ?? "", dueText(x.report_received_due, x.report_received_due_time), x.report_sent_at ?? (x.report_send_required ? "" : "不要"), dueText(x.report_sent_due, x.report_sent_due_time),
+      x.bp_invoice_received_at ?? "", dueText(x.bp_invoice_due, x.bp_invoice_due_time), x.client_invoice_sent_at ?? "", dueText(x.client_invoice_due, x.client_invoice_due_time),
       x.open_tasks.length, x.open_tasks.join("・")].map(String));
   }
   const csv = "﻿" + lines.map((l) => l.map((v) => `"${v.replace(/"/g, '""')}"`).join(",")).join("\r\n");

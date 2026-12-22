@@ -5,6 +5,10 @@ import { DEAL_GROUPS } from "../fields";
 import { attempt, Badge, FieldForm, Link, Loading, Money, Page, STATUS_LABEL, navigate, useApi, toast, useCan, useLocation, useLookups, useMe } from "../ui";
 import { DocumentList, UploadButton } from "./Documents";
 
+const DUE_ROWS: [string, string][] = [
+  ["report_received", "報告書の受領"], ["report_sent", "報告書の送付"], ["bp_invoice", "BP請求書の受領"], ["client_invoice", "請求書の送付"],
+];
+
 /** 編集・入力できるか：マネージャー以上は全案件、メンバーは自分が担当の案件だけ */
 export function canEditDeal(me: { id: number; role: string }, d: { sales_owner_id?: number | null; resource_owner_id?: number | null }) {
   return me.role !== "member" || d.sales_owner_id === me.id || d.resource_owner_id === me.id;
@@ -97,6 +101,13 @@ export function DealDetail({ id }: { id: number }) {
   const canDelete = can("manager") || d.created_by === me.id;
   const canEdit = canEditDeal(me, d);
   const viewOnly = "担当者（案件担当・要員担当）とマネージャー以上だけが操作できます";
+  const dueRule = (x: any, k: string) => {
+    const off = x[`due_${k}_offset`], day = x[`due_${k}_day`], time = x[`due_${k}_time`];
+    if (off == null && day == null && !time) return <span className="muted">既定（設定どおり）</span>;
+    const o = off == null ? "翌月" : (["当月", "翌月", "翌々月", "3ヶ月後"][off] ?? `${off}ヶ月後`);
+    const dd = day == null ? "既定の日" : day >= 31 ? "末日" : `${day}日`;
+    return `${o} ${dd}${time ? ` ${time}まで` : ""}`;
+  };
   const site = (off: number, day: number) => `${["当月", "翌月", "翌々月", "3ヶ月後"][off] ?? `${off}ヶ月後`} ${day >= 31 ? "末日" : `${day}日`}`;
   return <Page title={d.project_name} sub={<><Badge kind={d.status}>{STATUS_LABEL[d.status]}</Badge> {client?.name} ／ {eng?.name}（{eng?.company_name ?? "自社"}） {d.code && `／ ${d.code}`}</>}
     actions={<>
@@ -138,6 +149,9 @@ export function DealDetail({ id }: { id: number }) {
         <dt>支払サイト</dt><dd>{site(d.resource_pay_month_offset, d.resource_pay_day)}</dd>
         <dt>報告書送付</dt><dd>{d.report_send_required ? `必要 ${d.report_send_condition ?? ""}` : "不要"}</dd>
         <dt>提出ルール</dt><dd className="pre">{d.submit_rules}</dd></dl></div>
+      <div className="card"><h3>期限（毎月）</h3><dl>
+        {DUE_ROWS.map(([k, label]) => <span key={k} style={{ display: "contents" }}><dt>{label}</dt><dd>{dueRule(d, k)}</dd></span>)}
+      </dl></div>
     </div>
     {(d.other_conditions || d.notes || d.client_text_evidence || d.resource_text_evidence || d.source_ref) && <div className="card"><dl>
       {d.other_conditions && <><dt>条件</dt><dd className="pre">{d.other_conditions}</dd></>}
