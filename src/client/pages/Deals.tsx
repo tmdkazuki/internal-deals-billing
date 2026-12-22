@@ -28,7 +28,12 @@ export async function deleteDeal(d: { id: number; project_name: string }) {
 
 /** 注文書・個別契約書が足りない（終了した案件は対象外） */
 const lacksOrder = (d: any) => d.status !== "ended" && (!d.client_order_doc || (!!d.resource_order_required && !d.resource_order_doc));
-const docTitle = (x: string | null) => (x ? x.replace("|", " ") : "");
+/** 「種類|日付|有効期限」→「注文書 2026-09-01（〜2027-03-31まで有効）」 */
+const docTitle = (x: string | null) => {
+  if (!x) return "";
+  const [t, date, to] = x.split("|");
+  return `${t}${date ? ` ${date}` : ""}${to ? `（${to}まで有効）` : ""}`;
+};
 
 /** 案件側・要員側の注文書／個別契約書のマーク */
 function OrderMarks({ d }: { d: any }) {

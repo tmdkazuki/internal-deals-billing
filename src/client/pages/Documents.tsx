@@ -2,18 +2,15 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { todayJST } from "../../shared/calc";
 import { DOC_TYPES } from "../fields";
-import { attempt, Badge, FieldForm, Link, Loading, Modal, Page, matches, useApi, useCan, type FieldGroup } from "../ui";
+import { attempt, Badge, FieldForm, Link, Loading, Modal, Page, STATUS_LABEL, matches, toast, useApi, useCan, useLookups, type FieldGroup } from "../ui";
 
 const UPLOAD_GROUPS: FieldGroup[] = [{
-  title: "書類",
+  title: "書類の内容",
   fields: [
-    { key: "doc_type", label: "種類", type: "select", options: DOC_TYPES, required: true },
-    { key: "side", label: "側", type: "select", options: [["client", "案件側（顧客）"], ["resource", "要員側（BP・要員）"]] },
-    { key: "company_id", label: "取引先", type: "client", hint: "基本契約書・NDA は取引先に紐づけます" },
     { key: "status", label: "状態", type: "select", options: ["未着手", "送付済", "締結済", "失効"] },
     { key: "signed_date", label: "締結日・受領/送付日", type: "date" },
     { key: "valid_from", label: "有効期間（開始）", type: "date" },
-    { key: "valid_to", label: "有効期間（終了）", type: "date" },
+    { key: "valid_to", label: "有効期間（終了）", type: "date", hint: "注文書・個別契約書は、この日まで案件一覧で ○ になります（空欄なら期限なし）" },
     { key: "notes", label: "メモ", type: "textarea" },
   ],
 }];
@@ -21,7 +18,7 @@ const UPLOAD_GROUPS: FieldGroup[] = [{
 /** 契約書類のマーク：ok＝あり（緑）、無ければ赤。notNeeded なら灰色の「不要」 */
 export function DocMark({ ok, notNeeded, okText = "あり", ngText = "なし", title }: { ok: boolean; notNeeded?: boolean; okText?: string; ngText?: string; title?: string }) {
   if (notNeeded) return <span className="muted small" title={title}>— 不要</span>;
-  return ok ? <span className="ok-text" title={title}>✓ {okText}</span> : <b className="error-text" title={title}>✕ {ngText}</b>;
+  return ok ? <span className="ok-text" title={title}>○ {okText}</span> : <b className="error-text" title={title}>✕ {ngText}</b>;
 }
 
 /** 取引先の基本契約書・NDA の状態 */
@@ -37,11 +34,28 @@ export function UploadButton({ dealId, companyId, onDone, preset, label = "＋�
   const [v, setV] = useState<Record<string, any>>({});
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
-  const start = () => { setV({ status: "締結済", company_id: companyId ?? null, signed_date: todayJST(), ...preset }); setFile(null); setOpen(true); };
+  const lk = useLookups();
+  const { data: deals } = useApi<any[]>(open ? "/deals?status=" : null);
+  const start = () => { setV({ status: "締結済", company_id: companyId ?? null, deal_id: dealId ?? null, signed_date: todayJST(), ...preset }); setFile(null); setOpen(true); };
+  const deal = (deals ?? []).find((d) => d.id === v.deal_id);
+  const engCompany = (d: any) => lk.engineers.find((e) => e.id === d.engineer_id)?.company_id ?? null;
+  const related = (d: any) => !!v.company_id && (d.client_company_id === v.company_id || engCompany(d) === v.company_id);
+  // 案件を選んだら側を決め、有効期間が空ならその側の契約期間を入れる
+  const pickDeal = (id: number | null, companyId = v.company_id, base = v) => {
+    const d = (deals ?? []).find((x) => x.id === id);
+    if (!d) return setV({ ...base, company_id: companyId, deal_id: null });
+    const side = base.side && base.deal_id === id ? base.side : d.client_company_id === companyId ? "client" : "resource";
+    const p = side === "client" ? "client" : "resource";
+    setV({ ...base, company_id: companyId, deal_id: id, side,
+      valid_from: base.valid_from ?? d[`${p}_contract_start`] ?? null, valid_to: base.valid_to ?? d[`${p}_contract_end`] ?? null });
+  };
+  // 案件の画面から開いたとき：案件の一覧が届いたら、有効期間などを案件から入れる
+  useEffect(() => { if (open && dealId && deals && v.deal_id === dealId && v.valid_to === undefined) pickDeal(dealId, v.company_id, v); }, [open, deals]);
   const submit = async () => {
+    if (!v.doc_type) return toast("書類の種類を選んでください");
+    if (!v.company_id) return toast("取引先を選んでください");
     const fd = new FormData();
     for (const [k, x] of Object.entries(v)) if (x != null && x !== "") fd.append(k, String(x));
-    if (dealId) fd.append("deal_id", String(dealId));
     if (file) fd.append("file", file);
     setBusy(true);
     const ok = await attempt(() => api.post("/documents", fd), "登録しました");
@@ -51,10 +65,26 @@ export function UploadButton({ dealId, companyId, onDone, preset, label = "＋�
   return <>
     <button className={className} onClick={start}>{label}</button>
     {open && <Modal title="書類の登録" onClose={() => setOpen(false)}>
+      <div className="field-form"><fieldset><legend>種類と紐づけ先</legend><div className="grid cols-3">
+        <label><span className="lbl">種類<em>*</em></span><select value={v.doc_type ?? ""} onChange={(e) => setV({ ...v, doc_type: e.target.value || null })}>
+          <option value="">—</option>{DOC_TYPES.map((t) => <option key={t}>{t}</option>)}</select></label>
+        <label><span className="lbl">取引先<em>*</em></span><select value={v.company_id ?? ""} onChange={(e) => { const id = Number(e.target.value) || null; pickDeal(v.deal_id, id, { ...v, side: null }); }}>
+          <option value="">— 選んでください —</option>
+          {lk.companies.map((c) => <option key={c.id} value={c.id}>{c.name}（{c.kind === "bp" ? "要員会社" : c.kind === "both" ? "案件会社・要員会社" : "案件会社"}）</option>)}</select></label>
+        <label><span className="lbl">案件（任意）</span><select value={v.deal_id ?? ""} disabled={!!dealId} onChange={(e) => pickDeal(Number(e.target.value) || null)}>
+          <option value="">案件に紐づけない（基本契約書・NDA など）</option>
+          {[["この取引先の案件", (deals ?? []).filter(related)], ["そのほかの案件", (deals ?? []).filter((d) => !related(d))]].map(([label, list]: any) => list.length > 0 &&
+            <optgroup key={label} label={label}>{list.map((d: any) => <option key={d.id} value={d.id}>{d.project_name}{d.engineer_name ? `／${d.engineer_name}` : ""}（{STATUS_LABEL[d.status]}）</option>)}</optgroup>)}
+          {dealId && !deal && <option value={dealId}>この案件</option>}
+        </select></label>
+        {v.deal_id && <label><span className="lbl">側</span><select value={v.side ?? ""} onChange={(e) => setV({ ...v, side: e.target.value || null })}>
+          <option value="client">案件側（顧客から受注）</option><option value="resource">要員側（BP・要員へ委託）</option></select></label>}
+      </div>
+        <p className="muted small">基本契約書・秘密保持契約書は取引先だけに、注文書・個別契約書は取引先と案件の両方に紐づけます。案件を選ぶと、側（取引先が案件会社なら案件側、それ以外は要員側）と有効期間（契約期間）を自動で入れます。</p>
+      </fieldset></div>
       <FieldForm groups={UPLOAD_GROUPS} value={v} onChange={setV} />
       <label className="file">ファイル（PDF など・20MBまで。無くても登録できます）<input type="file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>
-      {v.doc_type === "注文書" && dealId && <p className="note">注文書を登録すると、案件の「注文書受領日／送付日」が空欄なら自動で入ります。</p>}
-      {["注文書", "個別契約書"].includes(v.doc_type) && dealId && !v.side && <p className="note">「側」を選んでください（案件側＝顧客からもらう、要員側＝BP・要員へ出す）。空欄だと案件側として数えます。</p>}
+      {["注文書", "個別契約書"].includes(v.doc_type) && !v.deal_id && <p className="note">注文書・個別契約書は案件を選んでください。案件に紐づけると、有効期間の終了日まで案件一覧で ○ になります。</p>}
       <div className="form-foot"><button onClick={() => setOpen(false)}>キャンセル</button><button className="primary" disabled={busy} onClick={submit}>登録</button></div>
     </Modal>}
   </>;

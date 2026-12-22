@@ -160,7 +160,7 @@ flowchart TD
 | | PATCH `/api/monthly/:id` | 担当者・マネージャー | 稼働時間・書類日付など（金額の上書きはマネージャー） |
 | | GET `/api/monthly/export?month=` | 全員（メンバーは担当分） | CSV |
 | フォロー | GET `/api/followups?month=`、PATCH `/api/followups/:id`、POST `/api/followups/:id/copy-prev` | 担当者・マネージャー | 一覧・記録・前月の写し |
-| 書類 | GET／POST `/api/documents`、GET `/api/documents/:id/file` | 全員（アップロードは担当者） | 一覧・アップロード・ダウンロード |
+| 書類 | GET／POST `/api/documents`（POST は取引先が必須。案件を付けて側が空なら、取引先が案件会社なら案件側・それ以外は要員側）、GET `/api/documents/:id/file` | 全員（アップロードは担当者） | 一覧・アップロード・ダウンロード |
 | | GET `/api/documents/:id/mail-draft`、POST `/api/documents/:id/send` | 担当者・マネージャー（取引先だけの書類はマネージャー） | 送付メールの下書き・添付して送付 |
 | | PATCH `/api/documents/:id` | 案件の書類は担当者・マネージャー、取引先の書類は全員 | 状態・側・日付・メモの変更 |
 | | DELETE `/api/documents/:id` | マネージャー | 削除 |

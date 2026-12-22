@@ -138,8 +138,17 @@ r.post("/documents", async (c) => {
   const file = form.get("file");
   const get = (k: string) => { const v = form.get(k); return typeof v === "string" && v !== "" ? v : null; };
   if (!get("doc_type")) throw new HttpError(400, "書類の種類を選んでください");
+  const companyId = get("company_id") ? Number(get("company_id")) : null;
+  if (!companyId) throw new HttpError(400, "取引先を選んでください");
+  if (!(await first(c.env.DB, "SELECT id FROM companies WHERE id = ?", companyId))) throw new HttpError(400, "取引先が見つかりません");
   const dealId = get("deal_id") ? Number(get("deal_id")) : null;
-  if (dealId) await assertDealAccess(c, dealId);
+  let side = get("side");
+  if (side && !["client", "resource"].includes(side)) throw new HttpError(400, "側が正しくありません");
+  if (dealId) {
+    const deal = await assertDealAccess(c, dealId);
+    // 側が空なら、取引先が案件会社なら案件側、それ以外は要員側
+    if (!side) side = deal.client_company_id === companyId ? "client" : "resource";
+  }
   let r2: Record<string, unknown> = {};
   if (file && typeof file !== "string") {
     if (file.size > 20 * 1024 * 1024) throw new HttpError(400, "ファイルは20MBまでです");
@@ -148,13 +157,13 @@ r.post("/documents", async (c) => {
     r2 = { r2_key: key, filename: file.name, content_type: file.type, size: file.size };
   }
   const id = await insert(c.env.DB, "documents", {
-    doc_type: get("doc_type"), side: get("side"), company_id: get("company_id") ? Number(get("company_id")) : null, deal_id: dealId,
+    doc_type: get("doc_type"), side, company_id: companyId, deal_id: dealId,
     status: get("status") ?? "締結済", signed_date: get("signed_date"), valid_from: get("valid_from"), valid_to: get("valid_to"),
     notes: get("notes"), uploaded_by: c.get("user").id, ...r2,
   });
   // 注文書の受領・送付日を案件にも反映
   if (dealId && get("doc_type") === "注文書") {
-    const col = get("side") === "resource" ? "resource_order_sent_at" : "client_order_received_at";
+    const col = side === "resource" ? "resource_order_sent_at" : "client_order_received_at";
     await run(c.env.DB, `UPDATE deals SET ${col} = COALESCE(${col}, ?) WHERE id = ?`, get("signed_date") ?? todayJST(), dealId);
   }
   await audit(c, "document.upload", "documents", id);
