@@ -234,12 +234,19 @@ function assertMemberOwns(c: Ctx, data: Record<string, unknown>, current?: Recor
 }
 
 r.post("/deals", async (c) => {
-  const data = dealData(c, await c.req.json());
+  const body = await c.req.json<Record<string, unknown>>();
+  const data = dealData(c, body);
   if (!data.project_name) throw new HttpError(400, "案件名を入力してください");
   assertMemberOwns(c, data);
+  // 複製から保存したとき：画面に出さないインセン設定は元の案件から写す（元の案件を編集できる人だけ）
+  const copyFrom = Number(body.copy_from) || null;
+  if (copyFrom) {
+    const src = await assertDealAccess(c, copyFrom);
+    for (const k of DEAL_INCENTIVE_FIELDS) data[k] = src[k];
+  }
   data.created_by = c.get("user").id;
   const id = await insert(c.env.DB, "deals", data);
-  await audit(c, "deal.create", "deals", id);
+  await audit(c, copyFrom ? "deal.duplicate" : "deal.create", "deals", id, copyFrom ? { from: copyFrom } : undefined);
   return c.json({ id });
 });
 
@@ -269,30 +276,6 @@ r.put("/deals/:id", async (c) => {
   if ("resource_owner_id" in data) await run(c.env.DB, "UPDATE followups SET owner_id = ? WHERE deal_id = ? AND side = 'resource' AND recorded_at IS NULL", data.resource_owner_id, id);
   await audit(c, "deal.update", "deals", id, data);
   return c.json({ ok: true });
-});
-
-/** 案件の項目を写して新しい案件を作る（更新案件用のコピーと、そのままの複製で共通） */
-async function cloneDeal(c: Ctx, d: Record<string, any>, extra: Record<string, unknown>, action: string) {
-  const data: Record<string, unknown> = {};
-  for (const k of [...DEAL_FIELDS, ...DEAL_INCENTIVE_FIELDS]) data[k] = d[k];
-  Object.assign(data, extra, { created_by: c.get("user").id });
-  const id = await insert(c.env.DB, "deals", data);
-  await audit(c, action, "deals", id, { from: d.id, project_name: data.project_name });
-  return id;
-}
-
-/** 更新案件用：予定として作り、受発注日などは空にする */
-r.post("/deals/:id/copy", async (c) => {
-  const d = await assertDealAccess(c, idParam(c));
-  const id = await cloneDeal(c, d, { project_name: `${d.project_name}（コピー）`, status: "planned", client_order_received_at: null, resource_order_sent_at: null, source_ref: null }, "deal.copy");
-  return c.json({ id });
-});
-
-/** 複製：状態・金額・契約期間などをそのまま写す（管理ID・元データ参照だけ空にする） */
-r.post("/deals/:id/duplicate", async (c) => {
-  const d = await assertDealAccess(c, idParam(c));
-  const id = await cloneDeal(c, d, { project_name: `${d.project_name}（複製）`, code: null, source_ref: null }, "deal.duplicate");
-  return c.json({ id });
 });
 
 const TRASH_DAYS = 30;

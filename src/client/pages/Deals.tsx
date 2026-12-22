@@ -14,11 +14,20 @@ export function canEditDeal(me: { id: number; role: string }, d: { sales_owner_i
   return me.role !== "member" || d.sales_owner_id === me.id || d.resource_owner_id === me.id;
 }
 
-/** 案件を複製して、複製した案件の編集画面を開く */
-export async function duplicateDeal(id: number) {
-  const r = await attempt(() => api.post<{ id: number }>(`/deals/${id}/duplicate`), "複製しました。案件名などを確認して保存してください");
-  if (r) navigate(`/deals/${r.id}/edit`);
+/** 複製：確認のあと、中身を写した登録画面を開く（保存するまで登録しない） */
+export function duplicateDeal(d: { id: number; project_name: string }) {
+  if (!confirm(`「${d.project_name}」を複製しますか？\n中身を写した入力画面を開きます。「保存」を押すまで登録されません。`)) return;
+  navigate(`/deals/new?from=${d.id}`);
 }
+
+/** 削除（一覧・詳細で共通）。成功したら true */
+export async function deleteDeal(d: { id: number; project_name: string }) {
+  if (!confirm(`「${d.project_name}」と、その月次・フォローの記録を削除します。\n削除から30日以内なら「削除した案件」から復元できます。よろしいですか？`)) return false;
+  return !!(await attempt(() => api.del(`/deals/${d.id}`), "削除しました（30日以内なら「削除した案件」から復元できます）"));
+}
+
+/** 複製のときに写さない項目 */
+const NOT_COPIED = ["id", "code", "source_ref", "created_by", "created_at", "updated_at"];
 
 export function DealList() {
   const { query } = useLocation();
@@ -26,8 +35,9 @@ export function DealList() {
   const [status, setStatus] = useState("active");
   const [owner, setOwner] = useState("");
   const lk = useLookups();
-  const { data, error } = useApi<any[]>(`/deals?status=${status}&owner=${owner}&q=${encodeURIComponent(q)}`);
+  const { data, error, reload } = useApi<any[]>(`/deals?status=${status}&owner=${owner}&q=${encodeURIComponent(q)}`);
   const me = useMe();
+  const can = useCan();
   return <Page title="案件" sub="1行＝1要員×1案件（アサイン）" actions={<><Link to="/deals/trash" className="btn">削除した案件</Link><Link to="/deals/new" className="btn primary">＋案件</Link></>}>
     {me.role === "member" && <p className="note">案件はすべて見られます。編集・複製・月次の入力ができるのは自分が「案件担当（自社）」か「要員担当（自社）」の案件、削除できるのは自分が登録した案件だけです。</p>}
     <div className="filters">
@@ -46,7 +56,12 @@ export function DealList() {
           <td>{d.sales_owner_name ?? <span className="error-text">未割当</span>}</td><td>{d.resource_owner_name ?? <span className="error-text">未割当</span>}</td>
           <td className="r"><Money v={d.price} /></td><td className="r"><Money v={d.cost} /></td><td className="r b"><Money v={d.gross_profit} sign /></td>
           <td>{nr ?? ""}</td><td>{d.renewal_status}</td>
-          <td onClick={(e) => e.stopPropagation()}>{canEditDeal(me, d) && <button className="sm ghost" onClick={() => duplicateDeal(d.id)}>複製</button>}</td>
+          <td className="nowrap" onClick={(e) => e.stopPropagation()}>
+            {canEditDeal(me, d) && <button className="sm ghost" onClick={() => duplicateDeal(d)}>複製</button>}
+            {(can("manager") || d.created_by === me.id)
+              ? <button className="sm ghost danger" onClick={async () => { if (await deleteDeal(d)) reload(); }}>削除</button>
+              : <button className="sm ghost" disabled title="メンバーは自分が登録した案件だけ削除できます">削除</button>}
+          </td>
         </tr>;
       })}</tbody>
     </table>{data.length === 0 && <p className="muted pad">該当する案件はありません。</p>}</div>}
@@ -55,10 +70,18 @@ export function DealList() {
 
 export function DealEdit({ id }: { id?: number }) {
   const me = useMe();
-  const { data, error } = useApi<any>(id ? `/deals/${id}` : null);
-  const [v, setV] = useState<Record<string, any> | null>(id ? null : { status: "active", renewal_status: "未確認", client_pay_month_offset: 1, client_pay_day: 31, resource_pay_month_offset: 1, resource_pay_day: 31, support_fee_pay_offset: 1, support_fee_pay_dom: 31, price: 0, cost: 0, support_fee: 0, resource_company_id: null, sales_owner_id: me.role === "member" ? me.id : null });
+  const { query } = useLocation();
+  const from = !id ? Number(query.get("from")) || null : null;
+  const { data, error } = useApi<any>(id ? `/deals/${id}` : from ? `/deals/${from}` : null);
+  const [v, setV] = useState<Record<string, any> | null>(id || from ? null : { status: "active", renewal_status: "未確認", client_pay_month_offset: 1, client_pay_day: 31, resource_pay_month_offset: 1, resource_pay_day: 31, support_fee_pay_offset: 1, support_fee_pay_dom: 31, price: 0, cost: 0, support_fee: 0, resource_company_id: null, sales_owner_id: me.role === "member" ? me.id : null });
   const lk = useLookups();
-  useEffect(() => { if (data) setV({ ...data.deal }); }, [data]);
+  useEffect(() => {
+    if (!data) return;
+    if (!from) { setV({ ...data.deal }); return; }
+    const copy: Record<string, any> = { ...data.deal, project_name: `${data.deal.project_name}（複製）` };
+    for (const k of NOT_COPIED) delete copy[k];
+    setV(copy);
+  }, [data, from]);
   // 既存案件：要員から要員会社を割り出す（一度だけ）
   useEffect(() => {
     if (!v || "resource_company_id" in v || !lk.engineers.length) return;
@@ -66,14 +89,16 @@ export function DealEdit({ id }: { id?: number }) {
     setV({ ...v, resource_company_id: eng ? eng.company_id ?? null : null });
   }, [v, lk.engineers]);
   if (!v) return <Page title="案件の編集"><Loading error={error} /></Page>;
+  if (from && data && !canEditDeal(me, data.deal)) return <Page title="案件の複製"><p className="note">この案件は複製できません。複製できるのは案件担当・要員担当の人とマネージャー以上です。</p><p><Link to={`/deals/${from}`}>案件の画面に戻る</Link></p></Page>;
   if (id && data && !canEditDeal(me, data.deal)) return <Page title="案件の編集"><p className="note">この案件は閲覧のみです。編集できるのは案件担当・要員担当の人とマネージャー以上です。</p><p><Link to={`/deals/${id}`}>案件の画面に戻る</Link></p></Page>;
   const p = calcProfit({ sales: v.price || 0, cost: v.cost || 0, supportFee: v.support_fee || 0, extraCost: 0, salesOwnerId: v.sales_owner_id, resourceOwnerId: v.resource_owner_id, salesRate: 0, resourceRate: 0 });
   const save = async () => {
-    const r = await attempt(() => id ? api.put(`/deals/${id}`, v) : api.post("/deals", v), "保存しました");
+    const r = await attempt(() => id ? api.put(`/deals/${id}`, v) : api.post("/deals", from ? { ...v, copy_from: from } : v), "保存しました");
     if (r) navigate(`/deals/${id ?? r.id}`);
   };
   const eng = lk.engineers.find((e) => e.id === v.engineer_id);
-  return <Page title={id ? "案件の編集" : "案件の登録"} actions={<><button onClick={() => history.back()}>戻る</button><button className="primary" onClick={save}>保存</button></>}>
+  return <Page title={id ? "案件の編集" : from ? "案件の複製" : "案件の登録"} actions={<><button onClick={() => history.back()}>戻る</button><button className="primary" onClick={save}>保存</button></>}>
+    {from && <p className="note">「{data?.deal.project_name}」の中身を写しました。まだ登録されていません。内容を直して「保存」を押すと、新しい案件として登録されます（管理IDは空にしています）。</p>}
     <div className="preview-bar">
       <span>要員所属：<b>{eng ? eng.company_name ?? "自社" : "—"}</b></span>
       <span>粗利：<b>{yen(p.grossProfit)}</b></span>
@@ -111,16 +136,16 @@ export function DealDetail({ id }: { id: number }) {
   const site = (off: number, day: number) => `${["当月", "翌月", "翌々月", "3ヶ月後"][off] ?? `${off}ヶ月後`} ${day >= 31 ? "末日" : `${day}日`}`;
   return <Page title={d.project_name} sub={<><Badge kind={d.status}>{STATUS_LABEL[d.status]}</Badge> {client?.name} ／ {eng?.name}（{eng?.company_name ?? "自社"}） {d.code && `／ ${d.code}`}</>}
     actions={<>
+      <Link to="/deals" className="btn">← 案件一覧に戻る</Link>
       {canEdit ? <>
         <Link to={`/deals/${id}/edit`} className="btn primary">編集</Link>
-        <button onClick={async () => { const r = await attempt(() => api.post(`/deals/${id}/copy`), "コピーしました（予定として作成）"); if (r) navigate(`/deals/${r.id}/edit`); }}>コピーして更新案件を作る</button>
-        <button onClick={() => duplicateDeal(id)}>複製</button>
+        <button onClick={() => duplicateDeal(d)}>複製</button>
       </> : <>
         <button className="primary" disabled title={viewOnly}>編集（担当者のみ）</button>
         <button disabled title={viewOnly}>複製（担当者のみ）</button>
       </>}
       {canDelete
-        ? <button className="danger" onClick={async () => { if (confirm("この案件と月次・フォローの記録を削除します。\n削除から30日以内なら「削除した案件」から復元できます。よろしいですか？")) { const r = await attempt(() => api.del(`/deals/${id}`), "削除しました（30日以内なら「削除した案件」から復元できます）"); if (r) navigate("/deals"); } }}>削除</button>
+        ? <button className="danger" onClick={async () => { if (await deleteDeal(d)) navigate("/deals"); }}>削除</button>
         : <button className="danger" disabled title="メンバーは自分が登録した案件だけ削除できます">削除（自分が登録した案件のみ）</button>}
     </>}>
     <div className="summary-grid">
