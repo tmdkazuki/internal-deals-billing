@@ -18,7 +18,6 @@ export const DEAL_GROUPS: FieldGroup[] = [
       { key: "resource_contact", label: "要員担当者（BP側）", hint: "要員会社を選ぶと、その会社の担当者が入ります" },
       { key: "engineer_id", label: "要員名", type: "engineer", hint: "一覧に無ければ「＋新しい要員を登録」" },
       { key: "resource_owner_id", label: "要員担当（自社）", type: "user" },
-      { key: "co_owner", label: "共同", placeholder: "共同で担当する人・会社" },
       { key: "commercial_flow", label: "商流", placeholder: "例：エンド → 元請 → 弊社 → BP" },
     ],
   },
@@ -58,7 +57,6 @@ export const DEAL_GROUPS: FieldGroup[] = [
     fields: [
       { key: "client_contract_start", label: "個別契約 開始日", type: "date" },
       { key: "client_contract_end", label: "個別契約 終了日", type: "date" },
-      { key: "client_renewal_date", label: "案件側更新日（意思確認期限）", type: "date" },
       { key: "client_order_received_at", label: "注文書受領日（案件側→弊社）", type: "date" },
       { key: "client_text_evidence", label: "テキストエビデンス", type: "textarea", placeholder: "メール・チャットでの合意内容など" },
     ],
@@ -68,7 +66,6 @@ export const DEAL_GROUPS: FieldGroup[] = [
     fields: [
       { key: "resource_contract_start", label: "個別契約 開始日", type: "date" },
       { key: "resource_contract_end", label: "個別契約 終了日", type: "date" },
-      { key: "resource_renewal_date", label: "要員側更新日（意思確認期限）", type: "date" },
       { key: "resource_order_sent_at", label: "注文書送付日（弊社→BP・要員側）", type: "date" },
       { key: "resource_text_evidence", label: "テキストエビデンス", type: "textarea" },
     ],
@@ -83,6 +80,20 @@ export const DEAL_GROUPS: FieldGroup[] = [
       { key: "submit_rules", label: "提出先・提出ルール", type: "textarea" },
       { key: "other_conditions", label: "条件・その他条件", type: "textarea" },
       { key: "notes", label: "備考", type: "textarea" },
+    ],
+  },
+  {
+    title: "作業報告書・請求書の期限（毎月）",
+    note: "対象月に対して「何ヶ月後の何日」かを選びます。「—」のままなら設定画面の既定（翌月◯日）を使います。変更すると、まだ済んでいない月の期限も引き直します。",
+    fields: [
+      { key: "due_report_received_offset", label: "作業報告書の受領（要員側→弊社）", type: "select", options: offsets },
+      { key: "due_report_received_day", label: "受領期限の日", type: "select", options: days },
+      { key: "due_report_sent_offset", label: "作業報告書の送付（弊社→案件側）", type: "select", options: offsets },
+      { key: "due_report_sent_day", label: "送付期限の日", type: "select", options: days },
+      { key: "due_bp_invoice_offset", label: "BP請求書の受領（BP→弊社）", type: "select", options: offsets },
+      { key: "due_bp_invoice_day", label: "受領期限の日", type: "select", options: days },
+      { key: "due_client_invoice_offset", label: "顧客への請求書の送付", type: "select", options: offsets },
+      { key: "due_client_invoice_day", label: "送付期限の日", type: "select", options: days },
     ],
   },
   {

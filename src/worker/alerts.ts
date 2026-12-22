@@ -94,18 +94,15 @@ export async function collectAlerts(env: Env, user?: SessionUser, now = new Date
     const name = `${d.project_name}／${d.engineer_name ?? ""}`;
     const link = `/deals/${d.id}`;
     const owners = [d.sales_owner_id, d.resource_owner_id];
-    const ends: [string, string | null, string | null][] = [
-      ["案件側", d.client_contract_end, d.client_renewal_date],
-      ["要員側", d.resource_contract_end, d.resource_renewal_date],
+    const ends: [string, string | null][] = [
+      ["案件側", d.client_contract_end],
+      ["要員側", d.resource_contract_end],
     ];
     if (!["継続", "終了"].includes(d.renewal_status)) {
-      for (const [side, end, renewal] of ends) {
+      for (const [side, end] of ends) {
         if (!end) continue;
         const left = daysBetween(today, end);
-        if (renewal) {
-          const lv = levelOf(renewal, today, soon);
-          if (lv) out.push({ level: lv, category: "契約", title: `${side}の更新確認（更新日）`, detail: name, due: renewal, dealId: d.id, ownerIds: owners, link });
-        } else if (left <= renewalDays) {
+        if (left <= renewalDays) {
           out.push({ level: left < 0 ? "overdue" : left <= soon ? "soon" : "info", category: "契約", title: `${side}契約の終了が近い（更新対応：${d.renewal_status}）`, detail: name, due: end, dealId: d.id, ownerIds: owners, link });
         }
       }

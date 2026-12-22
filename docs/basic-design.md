@@ -218,7 +218,7 @@ sequenceDiagram
 
 ### 7.1 月次行の作成（`ensureMonth`）
 1. 対象月に稼働している案件（状態が「予定」以外で、契約期間が対象月にかかっているもの）を探す。
-2. 月次行がなければ作る。期限は設定から決める：作業報告書の受領＝翌月 `due_report_received` 日、送付＝翌月 `due_report_sent` 日、BP請求書＝翌月 `due_bp_invoice` 日、顧客請求書＝翌月 `due_client_invoice` 日。
+2. 月次行がなければ作る。期限は案件の上書き（`deals.due_*_offset`＝何ヶ月後・`due_*_day`＝日）があればそれを、無ければ設定を使う：作業報告書の受領＝翌月 `due_report_received` 日、送付＝翌月 `due_report_sent` 日、BP請求書＝翌月 `due_bp_invoice` 日、顧客請求書＝翌月 `due_client_invoice` 日（`monthly.ts` の `dueDatesFor`）。案件の期限を変えると、未完了の月次行の期限を引き直す。
 3. フォロー行（案件側・要員側）がなければ作る。連絡期限＝当月 `due_contact` 日、記録期限＝当月 `due_record` 日。
 
 ### 7.2 月次の計算（`computeMonthly`）

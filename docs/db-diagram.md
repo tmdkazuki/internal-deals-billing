@@ -2,7 +2,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| 版 | 1.2（マイグレーション 0001〜0005 適用後） |
+| 版 | 1.3（マイグレーション 0001〜0006 適用後） |
 | 作成日 | 2026-12-20 |
 | DB | Cloudflare D1（SQLite） |
 | 関連資料 | [要件定義書](requirements.md)／[基本設計書](basic-design.md)／[ER図](er-diagram.md) |
@@ -148,7 +148,7 @@ erDiagram
     text resource_contact "要員担当者（BP側・上書き用）"
     integer sales_owner_id FK "案件担当（自社）"
     integer resource_owner_id FK "要員担当（自社）"
-    text co_owner "共同"
+    text co_owner "共同（未使用）"
     text commercial_flow "商流"
     integer price "売上（単価）"
     integer cost "要員原価"
@@ -174,12 +174,12 @@ erDiagram
     integer resource_pay_day "要員側 支払日（31=末日）"
     text client_contract_start "案件側 契約開始"
     text client_contract_end "案件側 契約終了"
-    text client_renewal_date "案件側更新日（更新意思の確認期限）"
+    text client_renewal_date "案件側更新日（未使用）"
     text client_order_received_at "注文書受領（案件側→弊社）"
     text client_text_evidence "テキストエビデンス"
     text resource_contract_start "要員側 契約開始"
     text resource_contract_end "要員側 契約終了"
-    text resource_renewal_date "要員側 更新日"
+    text resource_renewal_date "要員側 更新日（未使用）"
     text resource_order_sent_at "注文書送付（弊社→BP・要員側）"
     text resource_text_evidence "要員側 テキストエビデンス"
     text renewal_status "更新対応（未確認/調整中/継続/終了）"
@@ -197,6 +197,14 @@ erDiagram
     integer support_fee_pay_offset "支援費 支払サイト（何ヶ月後）"
     integer support_fee_pay_dom "支援費 支払日（31=末日）"
     integer created_by FK "登録者（メンバーの削除可否に使う）"
+    integer due_report_received_offset "作業報告書の受領期限（何ヶ月後・空=既定）"
+    integer due_report_received_day "作業報告書の受領期限の日（31=末日・空=既定）"
+    integer due_report_sent_offset "作業報告書の送付期限（何ヶ月後・空=既定）"
+    integer due_report_sent_day "作業報告書の送付期限の日（31=末日・空=既定）"
+    integer due_bp_invoice_offset "BP請求書の受領期限（何ヶ月後・空=既定）"
+    integer due_bp_invoice_day "BP請求書の受領期限の日（31=末日・空=既定）"
+    integer due_client_invoice_offset "顧客請求書の送付期限（何ヶ月後・空=既定）"
+    integer due_client_invoice_day "顧客請求書の送付期限の日（31=末日・空=既定）"
   }
   monthly {
     integer id PK "月次ID"
@@ -477,7 +485,7 @@ erDiagram
 | resource_contact | TEXT |  |  |  |  | 要員担当者（BP側・上書き用） |
 | sales_owner_id | INTEGER |  |  |  | → users.id | 案件担当（自社） |
 | resource_owner_id | INTEGER |  |  |  | → users.id | 要員担当（自社） |
-| co_owner | TEXT |  |  |  |  | 共同 |
+| co_owner | TEXT |  |  |  |  | 共同（未使用。画面から削除済み） |
 | commercial_flow | TEXT |  |  |  |  | 商流 |
 | price | INTEGER |  | ○ | 0 |  | 売上（単価） |
 | cost | INTEGER |  | ○ | 0 |  | 要員原価 |
@@ -503,12 +511,12 @@ erDiagram
 | resource_pay_day | INTEGER |  | ○ | 31 |  | 要員側 支払日（31=末日） |
 | client_contract_start | TEXT |  |  |  |  | 案件側 契約開始 |
 | client_contract_end | TEXT |  |  |  |  | 案件側 契約終了 |
-| client_renewal_date | TEXT |  |  |  |  | 案件側更新日（更新意思の確認期限） |
+| client_renewal_date | TEXT |  |  |  |  | 案件側更新日（未使用。次回更新日に統一） |
 | client_order_received_at | TEXT |  |  |  |  | 注文書受領（案件側→弊社） |
 | client_text_evidence | TEXT |  |  |  |  | テキストエビデンス |
 | resource_contract_start | TEXT |  |  |  |  | 要員側 契約開始 |
 | resource_contract_end | TEXT |  |  |  |  | 要員側 契約終了 |
-| resource_renewal_date | TEXT |  |  |  |  | 要員側 更新日 |
+| resource_renewal_date | TEXT |  |  |  |  | 要員側 更新日（未使用。次回更新日に統一） |
 | resource_order_sent_at | TEXT |  |  |  |  | 注文書送付（弊社→BP・要員側） |
 | resource_text_evidence | TEXT |  |  |  |  | 要員側 テキストエビデンス |
 | renewal_status | TEXT |  | ○ | '未確認' |  | 更新対応（未確認/調整中/継続/終了） |
@@ -526,6 +534,14 @@ erDiagram
 | support_fee_pay_offset | INTEGER |  | ○ | 1 |  | 支援費 支払サイト（何ヶ月後） |
 | support_fee_pay_dom | INTEGER |  | ○ | 31 |  | 支援費 支払日（31=末日） |
 | created_by | INTEGER |  |  |  | → users.id | 登録者（メンバーの削除可否に使う） |
+| due_report_received_offset | INTEGER |  |  |  |  | 作業報告書の受領期限（対象月の何ヶ月後・空なら設定の既定） |
+| due_report_received_day | INTEGER |  |  |  |  | 作業報告書の受領期限の日（31=末日・空なら設定の既定） |
+| due_report_sent_offset | INTEGER |  |  |  |  | 作業報告書の送付期限（対象月の何ヶ月後・空なら設定の既定） |
+| due_report_sent_day | INTEGER |  |  |  |  | 作業報告書の送付期限の日（31=末日・空なら設定の既定） |
+| due_bp_invoice_offset | INTEGER |  |  |  |  | BP請求書の受領期限（対象月の何ヶ月後・空なら設定の既定） |
+| due_bp_invoice_day | INTEGER |  |  |  |  | BP請求書の受領期限の日（31=末日・空なら設定の既定） |
+| due_client_invoice_offset | INTEGER |  |  |  |  | 顧客請求書の送付期限（対象月の何ヶ月後・空なら設定の既定） |
+| due_client_invoice_day | INTEGER |  |  |  |  | 顧客請求書の送付期限の日（31=末日・空なら設定の既定） |
 
 ### <a id="monthly"></a>monthly（月次）
 
@@ -742,7 +758,7 @@ erDiagram
 | billing_user_id | 空 | 顧客への請求書送付の担当（自社） |
 | invoice_prefix | INV | 請求書番号の接頭辞 |
 | tax_rate | 0.1 | 消費税率 |
-| due_report_received | 3 | 作業報告書の受領期限（翌月◯日） |
+| due_report_received | 3 | 作業報告書の受領期限（翌月◯日）。案件ごとに上書き可（deals.due_*） |
 | due_report_sent | 5 | 作業報告書の送付期限（翌月◯日） |
 | due_bp_invoice | 5 | BP請求書の受領期限（翌月◯日） |
 | due_client_invoice | 7 | 顧客請求書の送付期限（翌月◯日） |
@@ -788,3 +804,4 @@ erDiagram
 | 0003_deal_trash_created_by.sql | 案件の登録者（deals.created_by）、削除した案件（deleted_deals） |
 | 0004_mail_senders_document_send.sql | 用途ごとの送信元・返信先の設定、書類のメール送付の記録（documents.sent_at・sent_to） |
 | 0005_mail_senders_notice_split.sql | 招待・パスワード再設定・期限アラートの送信元・返信先の設定 |
+| 0006_deal_due_overrides.sql | 案件ごとの作業報告書・請求書の期限（deals.due_*_offset／due_*_day） |

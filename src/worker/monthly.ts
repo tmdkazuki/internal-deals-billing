@@ -26,28 +26,48 @@ export function activeInMonthSql(month: string) {
   };
 }
 
+/** 作業報告書・請求書の期限の種類（monthly の列名の頭と、設定キー・案件の上書き列の名前） */
+export const DUE_KINDS = [
+  { col: "report_received", setting: "due_report_received", def: 3, done: "report_received_at" },
+  { col: "report_sent", setting: "due_report_sent", def: 5, done: "report_sent_at" },
+  { col: "bp_invoice", setting: "due_bp_invoice", def: 5, done: "bp_invoice_received_at" },
+  { col: "client_invoice", setting: "due_client_invoice", def: 7, done: "client_invoice_sent_at" },
+] as const;
+export const DEAL_DUE_FIELDS = DUE_KINDS.flatMap((k) => [`${k.setting}_offset`, `${k.setting}_day`]);
+
+/** 案件の上書き → 設定の既定値（翌月◯日）の順に、その月の期限日を決める */
+export function dueDatesFor(month: string, deal: Record<string, any>, s: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const k of DUE_KINDS) {
+    const off = deal[`${k.setting}_offset`];
+    const day = deal[`${k.setting}_day`];
+    out[`${k.col}_due`] = dayOf(addMonths(month, off == null ? 1 : Number(off)), day == null ? (Number(s[k.setting]) || k.def) : Number(day));
+  }
+  return out;
+}
+
 /** 対象月の月次行・フォロー行を（無ければ）作る。期限は設定の「翌月◯日」「当月◯日」から */
 export async function ensureMonth(env: Env, month: string): Promise<number> {
   const s = await getSettings(env);
-  const next = addMonths(month, 1);
   const n = (k: string, d: number) => Number(s[k]) || d;
   const act = activeInMonthSql(month);
-  const deals = await all<{ id: number; sales_owner_id: number | null; resource_owner_id: number | null; client_contact: string | null; resource_contact: string | null; engineer_contact: string | null; incentive_pay_lag: number }>(
+  const deals = await all<{ id: number; sales_owner_id: number | null; resource_owner_id: number | null; client_contact: string | null; resource_contact: string | null; engineer_contact: string | null; incentive_pay_lag: number; [k: string]: any }>(
     env.DB,
-    `SELECT d.id, d.sales_owner_id, d.resource_owner_id, d.client_contact, d.resource_contact, e.contact_name AS engineer_contact, d.incentive_pay_lag
+    `SELECT d.id, d.sales_owner_id, d.resource_owner_id, d.client_contact, d.resource_contact, e.contact_name AS engineer_contact, d.incentive_pay_lag,
+        ${DEAL_DUE_FIELDS.map((f) => `d.${f}`).join(", ")}
        FROM deals d LEFT JOIN engineers e ON e.id = d.engineer_id WHERE ${act.sql}`,
     ...act.params,
   );
   const stmts: D1PreparedStatement[] = [];
   for (const d of deals) {
+    const due = dueDatesFor(month, d, s);
     stmts.push(
       env.DB.prepare(
         `INSERT OR IGNORE INTO monthly (deal_id, month, incentive_pay_month, report_received_due, report_sent_due, bp_invoice_due, client_invoice_due)
          VALUES (?,?,?,?,?,?,?)`,
       ).bind(
         d.id, month, addMonths(month, d.incentive_pay_lag ?? 1),
-        dayOf(next, n("due_report_received", 3)), dayOf(next, n("due_report_sent", 5)),
-        dayOf(next, n("due_bp_invoice", 5)), dayOf(next, n("due_client_invoice", 7)),
+        due.report_received_due, due.report_sent_due, due.bp_invoice_due, due.client_invoice_due,
       ),
       env.DB.prepare(
         `INSERT OR IGNORE INTO followups (deal_id, month, side, owner_id, contact_person, contact_due, record_due) VALUES (?,?,?,?,?,?,?)`,

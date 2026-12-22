@@ -5,7 +5,7 @@ import { randomToken, sha256 } from "../crypto";
 import { all, audit, first, getSettings, insert, pick, run, update } from "../db";
 import { HttpError, type AppEnv, type Ctx } from "../env";
 import { MAIL_PURPOSE_LABEL, mailEnabled, mailFrom, sendMail, sendMailDetailed, type MailPurpose } from "../mail";
-import { computeMonthly, dealScope, MONTHLY_SELECT, stripIncentive, type MonthlyRow } from "../monthly";
+import { computeMonthly, DEAL_DUE_FIELDS, dealScope, dueDatesFor, DUE_KINDS, MONTHLY_SELECT, stripIncentive, type MonthlyRow } from "../monthly";
 import { requireRole } from "../auth";
 
 const r = new Hono<AppEnv>();
@@ -122,13 +122,14 @@ r.delete("/engineers/:id", requireRole("manager"), async (c) => {
 // ---------------- 案件 ----------------
 export const DEAL_FIELDS = [
   "code", "status", "project_name", "client_company_id", "client_contact", "engineer_id", "resource_contact",
-  "sales_owner_id", "resource_owner_id", "co_owner", "commercial_flow",
+  "sales_owner_id", "resource_owner_id", "commercial_flow",
   "price", "cost", "support_fee", "support_fee_payee", "support_fee_pay_offset", "support_fee_pay_dom",
   "c_settle_lower", "c_settle_upper", "c_under_rate", "c_over_rate",
   "r_settle_lower", "r_settle_upper", "r_under_rate", "r_over_rate",
   "client_pay_month_offset", "client_pay_day", "resource_pay_month_offset", "resource_pay_day",
-  "client_contract_start", "client_contract_end", "client_renewal_date", "client_order_received_at", "client_text_evidence",
-  "resource_contract_start", "resource_contract_end", "resource_renewal_date", "resource_order_sent_at", "resource_text_evidence",
+  "client_contract_start", "client_contract_end", "client_order_received_at", "client_text_evidence",
+  "resource_contract_start", "resource_contract_end", "resource_order_sent_at", "resource_text_evidence",
+  ...DEAL_DUE_FIELDS,
   "renewal_status", "contract_docs_due", "submit_rules", "report_send_required", "report_send_condition", "other_conditions",
   "source_ref", "notes",
 ] as const;
@@ -240,6 +241,21 @@ r.put("/deals/:id", async (c) => {
   const data = dealData(c, await c.req.json());
   assertMemberOwns(c, data, cur);
   await update(c.env.DB, "deals", id, data);
+  // 期限の設定を変えたら、まだ済んでいない月次の期限を引き直す
+  if (DEAL_DUE_FIELDS.some((f) => f in data)) {
+    const s = await getSettings(c.env);
+    const deal = { ...cur, ...data };
+    const rows = await all<any>(c.env.DB, "SELECT * FROM monthly WHERE deal_id = ?", id);
+    const stmts: D1PreparedStatement[] = [];
+    for (const m of rows) {
+      const due = dueDatesFor(m.month, deal, s);
+      for (const k of DUE_KINDS) {
+        if (!m[k.done] && m[`${k.col}_due`] !== due[`${k.col}_due`])
+          stmts.push(c.env.DB.prepare(`UPDATE monthly SET ${k.col}_due = ? WHERE id = ?`).bind(due[`${k.col}_due`], m.id));
+      }
+    }
+    if (stmts.length) await c.env.DB.batch(stmts);
+  }
   // 支援費・担当の変更は、未確定の月次・フォローにも反映
   if ("sales_owner_id" in data) await run(c.env.DB, "UPDATE followups SET owner_id = ? WHERE deal_id = ? AND side = 'client' AND recorded_at IS NULL", data.sales_owner_id, id);
   if ("resource_owner_id" in data) await run(c.env.DB, "UPDATE followups SET owner_id = ? WHERE deal_id = ? AND side = 'resource' AND recorded_at IS NULL", data.resource_owner_id, id);

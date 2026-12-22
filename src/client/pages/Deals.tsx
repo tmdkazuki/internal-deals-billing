@@ -116,7 +116,7 @@ export function DealDetail({ id }: { id: number }) {
       <div className="card"><h3>担当</h3><dl>
         <dt>案件担当（自社）</dt><dd>{u(d.sales_owner_id)}</dd><dt>要員担当（自社）</dt><dd>{u(d.resource_owner_id)}</dd>
         <dt>案件担当者（先方）</dt><dd>{d.client_contact}</dd><dt>要員担当者（BP）</dt><dd>{d.resource_contact}</dd>
-        <dt>共同</dt><dd>{d.co_owner}</dd><dt>商流</dt><dd>{d.commercial_flow}</dd></dl></div>
+        <dt>商流</dt><dd>{d.commercial_flow}</dd></dl></div>
       <div className="card"><h3>金額（月額）</h3><dl>
         <dt>売上</dt><dd><Money v={d.price} /></dd><dt>要員原価</dt><dd><Money v={d.cost} /></dd>
         <dt>支援費</dt><dd><Money v={d.support_fee} />{d.support_fee_payee && `（${d.support_fee_payee}）`}</dd>
@@ -125,9 +125,9 @@ export function DealDetail({ id }: { id: number }) {
         <dt>案件側 粗利</dt><dd>{yen(p.salesSideProfit)}（{u(d.sales_owner_id)}）</dd>
         <dt>要員側 粗利</dt><dd>{yen(p.resourceSideProfit)}（{u(d.resource_owner_id)}）</dd></dl></div>
       <div className="card"><h3>契約</h3><dl>
-        <dt>案件側</dt><dd>{d.client_contract_start ?? "?"} 〜 {d.client_contract_end ?? "?"}（更新日 {d.client_renewal_date ?? "—"}）</dd>
+        <dt>案件側</dt><dd>{d.client_contract_start ?? "?"} 〜 {d.client_contract_end ?? "?"}</dd>
         <dt>注文書受領</dt><dd>{d.client_order_received_at ?? <span className="error-text">未受領</span>}</dd>
-        <dt>要員側</dt><dd>{d.resource_contract_start ?? "?"} 〜 {d.resource_contract_end ?? "?"}（更新日 {d.resource_renewal_date ?? "—"}）</dd>
+        <dt>要員側</dt><dd>{d.resource_contract_start ?? "?"} 〜 {d.resource_contract_end ?? "?"}</dd>
         <dt>注文書送付</dt><dd>{d.resource_order_sent_at ?? <span className="error-text">未送付</span>}</dd>
         <dt>次回更新日</dt><dd className="b">{nextRenewal(d.client_contract_end, d.resource_contract_end) ?? "—"}</dd>
         <dt>更新対応</dt><dd>{d.renewal_status}</dd><dt>書類完了期限</dt><dd>{d.contract_docs_due}</dd></dl></div>

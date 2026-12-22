@@ -59,13 +59,13 @@ r.patch("/monthly/:id", async (c) => {
 r.get("/monthly/export", async (c) => {
   const month = monthQ(c);
   const rows = await loadMonthly(c.env, c.get("user"), month);
-  const head = ["対象月", "管理ID", "案件会社", "案件担当者", "案件名", "要員所属", "要員担当者", "要員名", "案件担当（自社）", "要員担当（自社）", "共同",
+  const head = ["対象月", "管理ID", "案件会社", "案件担当者", "案件名", "要員所属", "要員担当者", "要員名", "案件担当（自社）", "要員担当（自社）",
     "稼働時間", "売上", "要員原価", "支援費金額", "支援費支払先", "支払日", "追加原価", "全体の粗利", "案件側粗利", "要員側粗利",
     "作業報告書受領", "受領期限", "作業報告書送付", "送付期限", "BP請求書受領", "受領期限", "請求書送付", "送付期限", "未対応数", "残作業"];
   const lines = [head];
   for (const x of rows) {
     lines.push([x.month, x.code ?? "", x.client_name ?? "", x.client_contact ?? "", x.project_name, x.bp_name ?? "自社", x.resource_contact ?? "", x.engineer_name ?? "",
-      x.sales_owner_name ?? "", x.resource_owner_name ?? "", x.co_owner ?? "",
+      x.sales_owner_name ?? "", x.resource_owner_name ?? "",
       x.work_hours ?? "", x.calc_sales, x.calc_cost, x.calc_support_fee, x.support_fee_payee ?? "", x.calc_support_fee ? paymentDate(x.month, x.support_fee_pay_offset, x.support_fee_pay_dom) : "", x.extra_cost,
       x.profit.grossProfit, x.profit.salesSideProfit, x.profit.resourceSideProfit,
       x.report_received_at ?? "", x.report_received_due ?? "", x.report_sent_at ?? (x.report_send_required ? "" : "不要"), x.report_sent_due ?? "",
