@@ -19,7 +19,7 @@ interface AuthState { needsSetup: boolean; appName: string; mailEnabled: boolean
 
 const NAV: { to: string; label: string; min?: "manager" | "executive"; icon: string }[] = [
   { to: "/", label: "ダッシュボード", icon: "◧" },
-  { to: "/deals", label: "案件", icon: "▤" },
+  { to: "/deals", label: "案件一覧", icon: "▤" },
   { to: "/monthly", label: "月次・経理", icon: "¥" },
   { to: "/followups", label: "フォロー", icon: "☏" },
   { to: "/documents", label: "契約書類", icon: "▢" },

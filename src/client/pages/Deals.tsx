@@ -38,7 +38,7 @@ export function DealList() {
   const { data, error, reload } = useApi<any[]>(`/deals?status=${status}&owner=${owner}&q=${encodeURIComponent(q)}`);
   const me = useMe();
   const can = useCan();
-  return <Page title="案件" sub="1行＝1要員×1案件（アサイン）" actions={<><Link to="/deals/trash" className="btn">削除した案件</Link><Link to="/deals/new" className="btn primary">＋案件</Link></>}>
+  return <Page title="案件一覧" sub="1行＝1要員×1案件（アサイン）" actions={<><Link to="/deals/trash" className="btn">削除した案件</Link><Link to="/deals/new" className="btn primary">＋案件</Link></>}>
     {me.role === "member" && <p className="note">案件はすべて見られます。編集・複製・月次の入力ができるのは自分が「案件担当（自社）」か「要員担当（自社）」の案件、削除できるのは自分が登録した案件だけです。</p>}
     <div className="filters">
       <input placeholder="案件名・会社・要員・管理IDで検索" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -94,7 +94,7 @@ export function DealEdit({ id }: { id?: number }) {
   const p = calcProfit({ sales: v.price || 0, cost: v.cost || 0, supportFee: v.support_fee || 0, extraCost: 0, salesOwnerId: v.sales_owner_id, resourceOwnerId: v.resource_owner_id, salesRate: 0, resourceRate: 0 });
   const save = async () => {
     const r = await attempt(() => id ? api.put(`/deals/${id}`, v) : api.post("/deals", from ? { ...v, copy_from: from } : v), "保存しました");
-    if (r) navigate(`/deals/${id ?? r.id}`);
+    if (r) navigate("/deals");
   };
   const eng = lk.engineers.find((e) => e.id === v.engineer_id);
   return <Page title={id ? "案件の編集" : from ? "案件の複製" : "案件の登録"} actions={<><button onClick={() => history.back()}>戻る</button><button className="primary" onClick={save}>保存</button></>}>
