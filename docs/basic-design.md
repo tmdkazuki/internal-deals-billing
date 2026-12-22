@@ -162,6 +162,7 @@ flowchart TD
 | フォロー | GET `/api/followups?month=`、PATCH `/api/followups/:id`、POST `/api/followups/:id/copy-prev` | 担当者・マネージャー | 一覧・記録・前月の写し |
 | 書類 | GET／POST `/api/documents`、GET `/api/documents/:id/file` | 全員（アップロードは担当者） | 一覧・アップロード・ダウンロード |
 | | GET `/api/documents/:id/mail-draft`、POST `/api/documents/:id/send` | 担当者・マネージャー（取引先だけの書類はマネージャー） | 送付メールの下書き・添付して送付 |
+| | PATCH `/api/documents/:id` | 案件の書類は担当者・マネージャー、取引先の書類は全員 | 状態・側・日付・メモの変更 |
 | | DELETE `/api/documents/:id` | マネージャー | 削除 |
 | 請求書 | GET `/api/invoices`、GET `/api/invoices/candidates` | マネージャー | 一覧・請求候補 |
 | | POST `/api/invoices`、GET／PUT `/api/invoices/:id` | マネージャー | 作成・表示・明細編集 |

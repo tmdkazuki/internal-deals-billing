@@ -205,3 +205,10 @@ dt { color: var(--muted); } dd { margin: 0; }
 .bulk-bar label { display: inline-flex; gap: 6px; align-items: center; }
 input.w-month { width: 140px; padding: 3px 6px; }
 tr.muted td { color: var(--muted); }
+
+/* 契約書類のマーク */
+.doc-marks { display: inline-flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.doc-marks > span { white-space: nowrap; }
+.filters label.check { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
+select.status-select { padding: 2px 6px; font-size: 12px; }
+select.status-select.st-締結済 { color: var(--ok); } select.status-select.st-未着手, select.status-select.st-送付済 { color: var(--warn); } select.status-select.st-失効 { color: #888; }

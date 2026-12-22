@@ -1,4 +1,5 @@
 // 期限アラート（毎日の Cron と画面の両方で使う）
+import { DEAL_CONTRACT_COLUMNS } from "./contracts";
 import { addMonths, currentMonthJST, daysBetween, todayJST, yen } from "../shared/calc";
 import { all, getSettings } from "./db";
 import type { Env, SessionUser } from "./env";
@@ -88,10 +89,13 @@ export async function collectAlerts(env: Env, user?: SessionUser, now = new Date
   // ---- 契約（更新・書類） ----
   const deals = await all<any>(
     env.DB,
-    `SELECT d.*, e.name AS engineer_name FROM deals d LEFT JOIN engineers e ON e.id = d.engineer_id
+    `SELECT d.*, e.name AS engineer_name, c.name AS client_name, bp.name AS bp_name, e.company_id AS bp_id, ${DEAL_CONTRACT_COLUMNS}
+       FROM deals d LEFT JOIN engineers e ON e.id = d.engineer_id
+       LEFT JOIN companies c ON c.id = d.client_company_id LEFT JOIN companies bp ON bp.id = e.company_id
       WHERE d.status != 'ended' AND ${scope.sql}`,
     ...scope.params,
   );
+  const seenCompanies = new Set<number>();
   for (const d of deals) {
     const name = `${d.project_name}／${d.engineer_name ?? ""}`;
     const link = `/deals/${d.id}`;
@@ -109,14 +113,28 @@ export async function collectAlerts(env: Env, user?: SessionUser, now = new Date
         }
       }
     }
-    if (d.contract_docs_due) {
-      const missing: string[] = [];
-      if (!d.client_order_received_at) missing.push("注文書受領");
-      if (!d.resource_order_sent_at) missing.push("注文書送付");
-      if (missing.length) {
-        const lv = levelOf(d.contract_docs_due, today, soon);
-        if (lv) out.push({ level: lv, category: "契約", title: `契約書類の未完了：${missing.join("・")}`, detail: name, due: d.contract_docs_due, dealId: d.id, ownerIds: owners, link });
-      }
+    // 注文書か個別契約書（案件側＝受注・要員側＝委託）。書類完了期限があればそれ、無ければ契約開始日で判定
+    const orders: [string, boolean, string | null, (number | null)[]][] = [
+      ["案件側（受注）", !d.client_order_doc, d.client_contract_start, [d.sales_owner_id]],
+      ["要員側（委託）", !!d.resource_order_required && !d.resource_order_doc, d.resource_contract_start, [d.resource_owner_id]],
+    ];
+    for (const [side, lacking, start, who] of orders) {
+      if (!lacking) continue;
+      const due = d.contract_docs_due ?? start;
+      const lv: AlertLevel = d.contract_docs_due ? (levelOf(due, today, soon) ?? "info")
+        : d.status === "active" && (!start || start <= today) ? "overdue" : (levelOf(start, today, soon) ?? "info");
+      out.push({ level: lv, category: "契約", title: `注文書・個別契約書がない：${side}`, detail: name, due: due ?? undefined, dealId: d.id, ownerIds: who, link });
+    }
+    // 取引先の基本契約書・秘密保持契約書（会社ごとに1回だけ）
+    const companies: [number | null, string | null, number, number, number | null][] = [
+      [d.client_company_id, d.client_name, d.client_has_basic, d.client_has_nda, d.client_nda_required],
+      [d.bp_id, d.bp_name, d.bp_has_basic, d.bp_has_nda, d.bp_nda_required],
+    ];
+    for (const [cid, cname, basic, nda, ndaReq] of companies) {
+      if (!cid || seenCompanies.has(cid)) continue;
+      seenCompanies.add(cid);
+      const lacks = [!basic && "基本契約書", ndaReq && !nda && "秘密保持契約書"].filter(Boolean);
+      if (lacks.length) out.push({ level: "info", category: "契約", title: `取引先の${lacks.join("・")}が未締結`, detail: cname ?? "", dealId: d.id, ownerIds: owners, link: "/companies" });
     }
     if (!d.sales_owner_id || !d.resource_owner_id) {
       out.push({ level: "info", category: "データ", title: "自社担当が未割当", detail: name, dealId: d.id, ownerIds: owners, link });

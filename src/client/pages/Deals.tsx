@@ -3,7 +3,7 @@ import { api } from "../api";
 import { calcProfit, nextRenewal, yen } from "../../shared/calc";
 import { DEAL_GROUPS } from "../fields";
 import { attempt, Badge, FieldForm, Link, Loading, Money, Page, STATUS_LABEL, navigate, useApi, toast, useCan, useLocation, useLookups, useMe } from "../ui";
-import { DocumentList, UploadButton } from "./Documents";
+import { CompanyDocMarks, DocMark, DocumentList, UploadButton } from "./Documents";
 
 const DUE_ROWS: [string, string][] = [
   ["report_received", "報告書の受領"], ["report_sent", "報告書の送付"], ["bp_invoice", "BP請求書の受領"], ["client_invoice", "請求書の送付"],
@@ -26,6 +26,18 @@ export async function deleteDeal(d: { id: number; project_name: string }) {
   return !!(await attempt(() => api.del(`/deals/${d.id}`), "削除しました（30日以内なら「削除した案件」から復元できます）"));
 }
 
+/** 注文書・個別契約書が足りない（終了した案件は対象外） */
+const lacksOrder = (d: any) => d.status !== "ended" && (!d.client_order_doc || (!!d.resource_order_required && !d.resource_order_doc));
+const docTitle = (x: string | null) => (x ? x.replace("|", " ") : "");
+
+/** 案件側・要員側の注文書／個別契約書のマーク */
+function OrderMarks({ d }: { d: any }) {
+  return <span className="doc-marks">
+    <span>案件側 <DocMark ok={!!d.client_order_doc} okText="" ngText="" title={d.client_order_doc ? docTitle(d.client_order_doc) : "案件側の注文書・個別契約書がありません"} /></span>
+    <span>要員側 <DocMark ok={!!d.resource_order_doc} okText="" ngText="" notNeeded={!d.resource_order_required && !d.resource_order_doc} title={d.resource_order_doc ? docTitle(d.resource_order_doc) : d.resource_order_required ? "要員側の注文書・個別契約書がありません" : "自社の要員のため不要"} /></span>
+  </span>;
+}
+
 /** 複製のときに写さない項目 */
 const NOT_COPIED = ["id", "code", "source_ref", "created_by", "created_at", "updated_at"];
 
@@ -34,6 +46,7 @@ export function DealList() {
   const [q, setQ] = useState(query.get("q") ?? "");
   const [status, setStatus] = useState("active");
   const [owner, setOwner] = useState("");
+  const [lacking, setLacking] = useState(false);
   const lk = useLookups();
   const { data, error, reload } = useApi<any[]>(`/deals?status=${status}&owner=${owner}&q=${encodeURIComponent(q)}`);
   const me = useMe();
@@ -44,10 +57,11 @@ export function DealList() {
       <input placeholder="案件名・会社・要員・管理IDで検索" value={q} onChange={(e) => setQ(e.target.value)} />
       <select value={status} onChange={(e) => setStatus(e.target.value)}><option value="">すべて</option><option value="planned">予定</option><option value="active">稼働中</option><option value="ended">終了</option></select>
       <select value={owner} onChange={(e) => setOwner(e.target.value)}><option value="">担当：全員</option>{lk.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>
+      <label className="check"><input type="checkbox" checked={lacking} onChange={(e) => setLacking(e.target.checked)} /> 注文書・個別契約書が無い案件だけ</label>
     </div>
     {!data ? <Loading error={error} /> : <div className="table-wrap"><table className="list">
-      <thead><tr><th>状態</th><th>案件会社</th><th>案件名</th><th>要員（所属）</th><th>案件担当</th><th>要員担当</th><th className="r">売上</th><th className="r">原価</th><th className="r">粗利</th><th>次回更新日</th><th>更新対応</th><th></th></tr></thead>
-      <tbody>{data.map((d) => {
+      <thead><tr><th>状態</th><th>案件会社</th><th>案件名</th><th>要員（所属）</th><th>案件担当</th><th>要員担当</th><th className="r">売上</th><th className="r">原価</th><th className="r">粗利</th><th>次回更新日</th><th>更新対応</th><th title="注文書か個別契約書（案件側＝受注・要員側＝委託）">注文書・個別契約</th><th></th></tr></thead>
+      <tbody>{data.filter((d) => !lacking || lacksOrder(d)).map((d) => {
         const nr = nextRenewal(d.client_contract_end, d.resource_contract_end);
         return <tr key={d.id} onClick={() => navigate(`/deals/${d.id}`)} className="clickable">
           <td><Badge kind={d.status}>{STATUS_LABEL[d.status]}</Badge></td>
@@ -56,6 +70,7 @@ export function DealList() {
           <td>{d.sales_owner_name ?? <span className="error-text">未割当</span>}</td><td>{d.resource_owner_name ?? <span className="error-text">未割当</span>}</td>
           <td className="r"><Money v={d.price} /></td><td className="r"><Money v={d.cost} /></td><td className="r b"><Money v={d.gross_profit} sign /></td>
           <td>{nr ?? ""}</td><td>{d.renewal_status}</td>
+          <td className="nowrap small">{d.status === "ended" ? <span className="muted">—</span> : <OrderMarks d={d} />}</td>
           <td className="nowrap" onClick={(e) => e.stopPropagation()}>
             {canEditDeal(me, d) && <button className="sm ghost" onClick={() => duplicateDeal(d)}>複製</button>}
             {(can("manager") || d.created_by === me.id)
@@ -119,6 +134,7 @@ export function DealDetail({ id }: { id: number }) {
   const [tab, setTab] = useState("monthly");
   if (!data) return <Page title="案件"><Loading error={error} /></Page>;
   const d = data.deal;
+  const ct = data.contracts ?? {};
   const eng = lk.engineers.find((e) => e.id === d.engineer_id);
   const client = lk.companies.find((c) => c.id === d.client_company_id);
   const u = (x: number | null) => lk.users.find((y) => y.id === x)?.name ?? "未割当";
@@ -162,8 +178,14 @@ export function DealDetail({ id }: { id: number }) {
         <dt>要員側 粗利</dt><dd>{yen(p.resourceSideProfit)}（{u(d.resource_owner_id)}）</dd></dl></div>
       <div className="card"><h3>契約</h3><dl>
         <dt>案件側</dt><dd>{d.client_contract_start ?? "?"} 〜 {d.client_contract_end ?? "?"}</dd>
+        <dt>注文書・個別契約</dt><dd><DocMark ok={!!ct.client_order_doc} okText={docTitle(ct.client_order_doc)} ngText="もらっていない" />
+          {!ct.client_order_doc && canEdit && <UploadButton dealId={id} companyId={d.client_company_id} onDone={reload} label="登録" className="sm" preset={{ doc_type: "注文書", side: "client" }} />}</dd>
+        <dt>案件会社の契約</dt><dd><CompanyDocMarks basic={ct.client_has_basic} nda={ct.client_has_nda} ndaRequired={ct.client_nda_required} /></dd>
         <dt>注文書受領</dt><dd>{d.client_order_received_at ?? <span className="error-text">未受領</span>}</dd>
         <dt>要員側</dt><dd>{d.resource_contract_start ?? "?"} 〜 {d.resource_contract_end ?? "?"}</dd>
+        <dt>注文書・個別契約</dt><dd><DocMark ok={!!ct.resource_order_doc} okText={docTitle(ct.resource_order_doc)} ngText="出していない" notNeeded={!ct.resource_order_required && !ct.resource_order_doc} title={ct.resource_order_required ? "" : "自社の要員のため不要"} />
+          {!ct.resource_order_doc && !!ct.resource_order_required && canEdit && <UploadButton dealId={id} companyId={eng?.company_id ?? null} onDone={reload} label="登録" className="sm" preset={{ doc_type: "注文書", side: "resource" }} />}</dd>
+        {!!ct.resource_order_required && <><dt>要員会社の契約</dt><dd><CompanyDocMarks basic={ct.bp_has_basic} nda={ct.bp_has_nda} ndaRequired={ct.bp_nda_required} /></dd></>}
         <dt>注文書送付</dt><dd>{d.resource_order_sent_at ?? <span className="error-text">未送付</span>}</dd>
         <dt>次回更新日</dt><dd className="b">{nextRenewal(d.client_contract_end, d.resource_contract_end) ?? "—"}</dd>
         <dt>更新対応</dt><dd>{d.renewal_status}</dd><dt>書類完了期限</dt><dd>{d.contract_docs_due}</dd></dl></div>

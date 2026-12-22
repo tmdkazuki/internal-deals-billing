@@ -144,6 +144,7 @@ export const COMPANY_GROUPS: FieldGroup[] = [{
     { key: "contact_phone", label: "電話" },
     { key: "billing_to", label: "請求書の宛名", placeholder: "空欄なら会社名" },
     { key: "billing_email", label: "請求書の送付先メール", type: "email" },
+    { key: "nda_required", label: "秘密保持契約書（NDA）が必要", type: "checkbox", hint: "外すと、NDA が無くても赤字になりません（基本契約書は常に必要）" },
     { key: "address", label: "住所", type: "textarea" },
     { key: "notes", label: "備考", type: "textarea" },
   ],

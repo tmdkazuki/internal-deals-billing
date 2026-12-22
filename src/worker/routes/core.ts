@@ -5,6 +5,7 @@ import { randomToken, sha256 } from "../crypto";
 import { all, audit, first, getSettings, insert, pick, run, update } from "../db";
 import { HttpError, type AppEnv, type Ctx } from "../env";
 import { MAIL_PURPOSE_LABEL, mailEnabled, mailFrom, sendMail, sendMailDetailed, type MailPurpose } from "../mail";
+import { companyDocSql, DEAL_CONTRACT_COLUMNS } from "../contracts";
 import { computeMonthly, DEAL_DUE_FIELDS, dealScope, dueDatesFor, DUE_KINDS, MONTHLY_SELECT, stripIncentive, type MonthlyRow } from "../monthly";
 import { requireRole } from "../auth";
 
@@ -64,12 +65,21 @@ r.post("/users/:id/reset-2fa", requireRole("executive"), async (c) => {
 });
 
 // ---------------- 取引先・要員 ----------------
-const COMPANY_FIELDS = ["name", "kind", "address", "contact_name", "contact_email", "contact_phone", "billing_email", "billing_to", "notes"] as const;
+const COMPANY_FIELDS = ["name", "kind", "address", "contact_name", "contact_email", "contact_phone", "billing_email", "billing_to", "notes", "nda_required"] as const;
 const ENGINEER_FIELDS = ["name", "company_id", "contact_name", "contact_email", "skills", "notes"] as const;
+
+function companyData(body: Record<string, unknown>) {
+  const data = pick(body, COMPANY_FIELDS);
+  if ("nda_required" in data) data.nda_required = data.nda_required === 0 || data.nda_required === "0" || data.nda_required === false ? 0 : 1;
+  return data;
+}
 
 r.get("/companies", async (c) => c.json(await all(c.env.DB,
   `SELECT c.*, (SELECT COUNT(*) FROM deals d WHERE d.client_company_id = c.id AND d.status = 'active') AS active_deals,
-     (SELECT COUNT(*) FROM documents x WHERE x.company_id = c.id) AS documents
+     (SELECT COUNT(*) FROM deals d JOIN engineers e ON e.id = d.engineer_id WHERE e.company_id = c.id AND d.status = 'active') AS active_bp_deals,
+     (SELECT COUNT(*) FROM documents x WHERE x.company_id = c.id) AS documents,
+     ${companyDocSql("c.id", "基本契約書")} AS has_basic,
+     ${companyDocSql("c.id", "秘密保持契約書")} AS has_nda
    FROM companies c ORDER BY c.name`)));
 r.get("/companies/:id", async (c) => {
   const row = await first(c.env.DB, "SELECT * FROM companies WHERE id = ?", idParam(c));
@@ -77,14 +87,14 @@ r.get("/companies/:id", async (c) => {
   return c.json(row);
 });
 r.post("/companies", async (c) => {
-  const data = pick(await c.req.json(), COMPANY_FIELDS);
+  const data = companyData(await c.req.json());
   if (!data.name) throw new HttpError(400, "会社名を入力してください");
   const id = await insert(c.env.DB, "companies", data);
   await audit(c, "company.create", "companies", id);
   return c.json({ id });
 });
 r.put("/companies/:id", async (c) => {
-  await update(c.env.DB, "companies", idParam(c), pick(await c.req.json(), COMPANY_FIELDS));
+  await update(c.env.DB, "companies", idParam(c), companyData(await c.req.json()));
   await audit(c, "company.update", "companies", idParam(c));
   return c.json({ ok: true });
 });
@@ -191,7 +201,8 @@ r.get("/deals", async (c) => {
         su.name AS sales_owner_name, ru.name AS resource_owner_name,
         (d.price - d.cost - d.support_fee) AS gross_profit,
         (SELECT COUNT(*) FROM documents x WHERE x.deal_id = d.id) AS documents,
-        (SELECT m.id FROM monthly m WHERE m.deal_id = d.id AND m.month = ?) AS current_monthly_id
+        (SELECT m.id FROM monthly m WHERE m.deal_id = d.id AND m.month = ?) AS current_monthly_id,
+        ${DEAL_CONTRACT_COLUMNS}
      FROM deals d
      LEFT JOIN companies c ON c.id = d.client_company_id
      LEFT JOIN engineers e ON e.id = d.engineer_id
@@ -219,7 +230,8 @@ r.get("/deals/:id", async (c) => {
   const monthly = (await all<MonthlyRow>(c.env.DB, `${MONTHLY_SELECT} WHERE m.deal_id = ? ORDER BY m.month DESC`, d.id)).map(computeMonthly).map(stripIncentive);
   const followups = await all(c.env.DB, "SELECT f.*, u.name AS owner_name FROM followups f LEFT JOIN users u ON u.id = f.owner_id WHERE f.deal_id = ? ORDER BY f.month DESC, f.side", d.id);
   const documents = await all(c.env.DB, "SELECT id, deal_id, doc_type, side, status, signed_date, valid_from, valid_to, filename, size, notes, created_at, sent_at, sent_to FROM documents WHERE deal_id = ? OR (deal_id IS NULL AND company_id IN (?, (SELECT company_id FROM engineers WHERE id = ?))) ORDER BY created_at DESC", d.id, d.client_company_id, d.engineer_id);
-  return c.json({ deal: stripIncentive(d), monthly, followups, documents });
+  const contracts = await first(c.env.DB, `SELECT ${DEAL_CONTRACT_COLUMNS} FROM deals d LEFT JOIN engineers e ON e.id = d.engineer_id WHERE d.id = ?`, d.id);
+  return c.json({ deal: stripIncentive(d), monthly, followups, documents, contracts });
 });
 
 /** メンバーは自分が案件担当か要員担当のどちらかでないといけない（外れると以後見えなくなるため） */

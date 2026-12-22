@@ -239,6 +239,19 @@ r.post("/documents/:id/send", async (c) => {
   return c.json({ ok: true, mailed });
 });
 
+/** 書類の状態・側・日付などを直す（案件の書類は担当者とマネージャー以上） */
+r.patch("/documents/:id", async (c) => {
+  const d = await first<any>(c.env.DB, "SELECT id, deal_id FROM documents WHERE id = ?", idParam(c));
+  if (!d) throw new HttpError(404, "見つかりません");
+  if (d.deal_id) await assertDealAccess(c, d.deal_id);
+  const data = pick(await c.req.json(), ["status", "side", "signed_date", "valid_from", "valid_to", "notes"]);
+  if ("status" in data && !["未着手", "送付済", "締結済", "失効"].includes(String(data.status))) throw new HttpError(400, "状態が正しくありません");
+  if ("side" in data && data.side != null && !["client", "resource"].includes(String(data.side))) throw new HttpError(400, "側が正しくありません");
+  await update(c.env.DB, "documents", d.id, data, false);
+  await audit(c, "document.update", "documents", d.id, data);
+  return c.json({ ok: true });
+});
+
 r.delete("/documents/:id", requireRole("manager"), async (c) => {
   const d = await first<any>(c.env.DB, "SELECT r2_key FROM documents WHERE id = ?", idParam(c));
   if (d?.r2_key) await c.env.FILES.delete(d.r2_key);

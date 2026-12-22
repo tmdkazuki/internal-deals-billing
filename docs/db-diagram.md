@@ -2,7 +2,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| 版 | 1.3（マイグレーション 0001〜0006 適用後） |
+| 版 | 1.4（マイグレーション 0001〜0007 適用後） |
 | 作成日 | 2026-12-20 |
 | DB | Cloudflare D1（SQLite） |
 | 関連資料 | [要件定義書](requirements.md)／[基本設計書](basic-design.md)／[ER図](er-diagram.md) |
@@ -125,6 +125,7 @@ erDiagram
     text notes "備考"
     text created_at "作成日時"
     text updated_at "更新日時"
+    integer nda_required "秘密保持契約書が必要（1=必要）"
   }
   engineers {
     integer id PK "要員ID"
@@ -460,10 +461,7 @@ erDiagram
 | notes | TEXT |  |  |  |  | 備考 |
 | created_at | TEXT |  | ○ | datetime('now') |  | 作成日時 |
 | updated_at | TEXT |  | ○ | datetime('now') |  | 更新日時 |
-| report_received_due_time | TEXT |  |  |  |  | 作業報告書の受領期限の時刻 HH:MM（案件の時刻から作成・個別に変更可） |
-| report_sent_due_time | TEXT |  |  |  |  | 作業報告書の送付期限の時刻 HH:MM（案件の時刻から作成・個別に変更可） |
-| bp_invoice_due_time | TEXT |  |  |  |  | BP請求書の受領期限の時刻 HH:MM（案件の時刻から作成・個別に変更可） |
-| client_invoice_due_time | TEXT |  |  |  |  | 顧客請求書の送付期限の時刻 HH:MM（案件の時刻から作成・個別に変更可） |
+| nda_required | INTEGER |  | ○ | 1 |  | 秘密保持契約書（NDA）が必要か（1=必要, 0=不要）。基本契約書は常に必要 |
 
 ### <a id="engineers"></a>engineers（要員）
 
@@ -586,6 +584,10 @@ erDiagram
 | confirmed | INTEGER |  | ○ | 0 |  | 入力確認 |
 | notes | TEXT |  |  |  |  | 備考 |
 | updated_at | TEXT |  | ○ | datetime('now') |  | 更新日時 |
+| report_received_due_time | TEXT |  |  |  |  | 作業報告書の受領期限の時刻 HH:MM（案件の時刻から作成・個別に変更可） |
+| report_sent_due_time | TEXT |  |  |  |  | 作業報告書の送付期限の時刻 HH:MM（案件の時刻から作成・個別に変更可） |
+| bp_invoice_due_time | TEXT |  |  |  |  | BP請求書の受領期限の時刻 HH:MM（案件の時刻から作成・個別に変更可） |
+| client_invoice_due_time | TEXT |  |  |  |  | 顧客請求書の送付期限の時刻 HH:MM（案件の時刻から作成・個別に変更可） |
 
 ### <a id="followups"></a>followups（フォロー）
 
@@ -821,3 +823,4 @@ erDiagram
 | 0004_mail_senders_document_send.sql | 用途ごとの送信元・返信先の設定、書類のメール送付の記録（documents.sent_at・sent_to） |
 | 0005_mail_senders_notice_split.sql | 招待・パスワード再設定・期限アラートの送信元・返信先の設定 |
 | 0006_deal_due_overrides.sql | 案件ごとの作業報告書・請求書の期限（deals.due_*_offset／due_*_day／due_*_time）、月次の期限の時刻（monthly.*_due_time） |
+| 0007_company_nda_required.sql | 取引先ごとに秘密保持契約書が必要か（companies.nda_required） |
