@@ -57,7 +57,6 @@ export const DEAL_GROUPS: FieldGroup[] = [
     fields: [
       { key: "client_contract_start", label: "個別契約 開始日", type: "date" },
       { key: "client_contract_end", label: "個別契約 終了日", type: "date" },
-      { key: "client_order_received_at", label: "注文書受領日（案件側→弊社）", type: "date" },
       { key: "client_text_evidence", label: "テキストエビデンス", type: "textarea", placeholder: "メール・チャットでの合意内容など" },
     ],
   },

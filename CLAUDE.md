@@ -30,7 +30,7 @@ Cloudflare Workers（Hono API ＋ React SPA を Workers Assets で配信）・D1
 
 ## ルール
 
-- 権限: member（案件は全件閲覧可・編集や月次入力は自分が担当の案件のみ・インセン非表示）< manager（全案件・請求書・インセン閲覧）< executive（インセン設定・ユーザー・設定）。案件の削除はメンバーは自分が登録した案件（`deals.created_by`）のみ、マネージャー以上は全案件。削除は `deleted_deals` に30日保存して復元可（Cron で期限切れを消去、`audit_logs` は消さない）。インセン関連は `routes/incentives.ts` 以外の API で返さない（`stripIncentive`）。API 側で必ず `requireRole` / `dealScope` / `assertDealAccess`（編集）・`assertDealView`（閲覧）を通す
+- 権限: member（案件・月次は全件閲覧可・編集／複製／削除／月次入力は自分が登録した案件か担当の案件のみ＝`dealScope`・`canEditRow`・インセン非表示）< manager（全案件・請求書・インセン閲覧）< executive（インセン設定・ユーザー・設定）。案件の削除もメンバーは自分が登録した案件（`deals.created_by`）か担当の案件のみ、マネージャー以上は全案件。削除は `deleted_deals` に30日保存して復元可（Cron で期限切れを消去、`audit_logs` は消さない）。インセン関連は `routes/incentives.ts` 以外の API で返さない（`stripIncentive`）。API 側で必ず `requireRole` / `dealScope` / `assertDealAccess`（編集）・`assertDealView`（閲覧）を通す
 - SQL は必ずプレースホルダ（`?`）。列名は `pick()` の許可リストで絞る
 - 画面の文言は日本語。金額は整数（円）、率は小数（0.1 = 10%）、日付は `YYYY-MM-DD`、月は `YYYY-MM`（JST 基準）
 - `main` への push で GitHub Actions がテスト → D1 マイグレーション → デプロイする。作業はブランチで行い、本番 DB（`--remote`）には直接触らない

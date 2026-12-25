@@ -10,8 +10,9 @@ const DUE_ROWS: [string, string][] = [
 ];
 
 /** 編集・入力できるか：マネージャー以上は全案件、メンバーは自分が担当の案件だけ */
-export function canEditDeal(me: { id: number; role: string }, d: { sales_owner_id?: number | null; resource_owner_id?: number | null }) {
-  return me.role !== "member" || d.sales_owner_id === me.id || d.resource_owner_id === me.id;
+/** 編集・複製・削除できるか：マネージャー以上は全案件、メンバーは自分が登録した案件か担当の案件 */
+export function canEditDeal(me: { id: number; role: string }, d: { sales_owner_id?: number | null; resource_owner_id?: number | null; created_by?: number | null }) {
+  return me.role !== "member" || d.sales_owner_id === me.id || d.resource_owner_id === me.id || d.created_by === me.id;
 }
 
 /** 複製：確認のあと、中身を写した登録画面を開く（保存するまで登録しない） */
@@ -57,7 +58,7 @@ export function DealList() {
   const me = useMe();
   const can = useCan();
   return <Page title="案件一覧" sub="1行＝1要員×1案件（アサイン）" actions={<><Link to="/deals/trash" className="btn">削除した案件</Link><Link to="/deals/new" className="btn primary">＋案件</Link></>}>
-    {me.role === "member" && <p className="note">案件はすべて見られます。編集・複製・月次の入力ができるのは自分が「案件担当（自社）」か「要員担当（自社）」の案件、削除できるのは自分が登録した案件だけです。</p>}
+    {me.role === "member" && <p className="note">案件はすべて見られます。編集・複製・削除・月次の入力ができるのは、自分が登録した案件と、自分が「案件担当（自社）」か「要員担当（自社）」の案件だけです。</p>}
     <div className="filters">
       <input placeholder="案件名・会社・要員・管理IDで検索" value={q} onChange={(e) => setQ(e.target.value)} />
       <select value={status} onChange={(e) => setStatus(e.target.value)}><option value="">すべて</option><option value="planned">予定</option><option value="active">稼働中</option><option value="ended">終了</option></select>
@@ -68,7 +69,7 @@ export function DealList() {
       <thead><tr><th>状態</th><th>案件会社</th><th>案件名</th><th>要員（所属）</th><th>案件担当</th><th>要員担当</th><th className="r">売上</th><th className="r">原価</th><th className="r">粗利</th><th>次回更新日</th><th>更新対応</th><th title="注文書か個別契約書（案件側＝受注・要員側＝委託）">注文書・個別契約</th><th></th></tr></thead>
       <tbody>{data.filter((d) => !lacking || lacksOrder(d)).map((d) => {
         const nr = nextRenewal(d.client_contract_end, d.resource_contract_end);
-        return <tr key={d.id} onClick={() => navigate(`/deals/${d.id}`)} className="clickable">
+        return <tr key={d.id}>
           <td><Badge kind={d.status}>{STATUS_LABEL[d.status]}</Badge></td>
           <td>{d.client_name}</td><td><Link to={`/deals/${d.id}`}>{d.project_name}</Link>{d.code && <small className="muted"> {d.code}</small>}</td>
           <td>{d.engineer_name}<small className="muted">（{d.bp_name ?? "自社"}）</small></td>
@@ -76,12 +77,10 @@ export function DealList() {
           <td className="r"><Money v={d.price} /></td><td className="r"><Money v={d.cost} /></td><td className="r b"><Money v={d.gross_profit} sign /></td>
           <td>{nr ?? ""}</td><td>{d.renewal_status}</td>
           <td className="nowrap small">{d.status === "ended" ? <span className="muted">—</span> : <OrderMarks d={d} />}</td>
-          <td className="nowrap" onClick={(e) => e.stopPropagation()}>
-            {canEditDeal(me, d) && <button className="sm ghost" onClick={() => duplicateDeal(d)}>複製</button>}
-            {(can("manager") || d.created_by === me.id)
-              ? <button className="sm ghost danger" onClick={async () => { if (await deleteDeal(d)) reload(); }}>削除</button>
-              : <button className="sm ghost" disabled title="メンバーは自分が登録した案件だけ削除できます">削除</button>}
-          </td>
+          <td className="nowrap">{canEditDeal(me, d) ? <>
+            <button className="sm ghost" onClick={() => duplicateDeal(d)}>複製</button>
+            <button className="sm ghost danger" onClick={async () => { if (await deleteDeal(d)) reload(); }}>削除</button>
+          </> : <span className="muted small" title="自分が登録した案件か、担当の案件だけ操作できます">閲覧のみ</span>}</td>
         </tr>;
       })}</tbody>
     </table>{data.length === 0 && <p className="muted pad">該当する案件はありません。</p>}</div>}
@@ -144,9 +143,9 @@ export function DealDetail({ id }: { id: number }) {
   const client = lk.companies.find((c) => c.id === d.client_company_id);
   const u = (x: number | null) => lk.users.find((y) => y.id === x)?.name ?? "未割当";
   const p = calcProfit({ sales: d.price, cost: d.cost, supportFee: d.support_fee, extraCost: 0, salesOwnerId: d.sales_owner_id, resourceOwnerId: d.resource_owner_id, salesRate: 0, resourceRate: 0 });
-  const canDelete = can("manager") || d.created_by === me.id;
+  const canDelete = canEditDeal(me, d);
   const canEdit = canEditDeal(me, d);
-  const viewOnly = "担当者（案件担当・要員担当）とマネージャー以上だけが操作できます";
+  const viewOnly = "登録した人・担当者（案件担当・要員担当）とマネージャー以上だけが操作できます";
   const dueRule = (x: any, k: string) => {
     const off = x[`due_${k}_offset`], day = x[`due_${k}_day`], time = x[`due_${k}_time`];
     if (off == null && day == null && !time) return <span className="muted">既定（設定どおり）</span>;
@@ -167,7 +166,7 @@ export function DealDetail({ id }: { id: number }) {
       </>}
       {canDelete
         ? <button className="danger" onClick={async () => { if (await deleteDeal(d)) navigate("/deals"); }}>削除</button>
-        : <button className="danger" disabled title="メンバーは自分が登録した案件だけ削除できます">削除（自分が登録した案件のみ）</button>}
+        : <button className="danger" disabled title="自分が登録した案件か、担当の案件だけ削除できます">削除（登録者・担当者のみ）</button>}
     </>}>
     <div className="summary-grid">
       <div className="card"><h3>担当</h3><dl>
@@ -186,7 +185,6 @@ export function DealDetail({ id }: { id: number }) {
         <dt>注文書・個別契約</dt><dd><DocMark ok={!!ct.client_order_doc} okText={docTitle(ct.client_order_doc)} ngText="もらっていない" />
           {!ct.client_order_doc && canEdit && <UploadButton dealId={id} companyId={d.client_company_id} onDone={reload} label="登録" className="sm" preset={{ doc_type: "注文書", side: "client" }} />}</dd>
         <dt>案件会社の契約</dt><dd><CompanyDocMarks basic={ct.client_has_basic} nda={ct.client_has_nda} ndaRequired={ct.client_nda_required} /></dd>
-        <dt>注文書受領</dt><dd>{d.client_order_received_at ?? <span className="error-text">未受領</span>}</dd>
         <dt>要員側</dt><dd>{d.resource_contract_start ?? "?"} 〜 {d.resource_contract_end ?? "?"}</dd>
         <dt>注文書・個別契約</dt><dd><DocMark ok={!!ct.resource_order_doc} okText={docTitle(ct.resource_order_doc)} ngText="出していない" notNeeded={!ct.resource_order_required && !ct.resource_order_doc} title={ct.resource_order_required ? "" : "自社の要員のため不要"} />
           {!ct.resource_order_doc && !!ct.resource_order_required && canEdit && <UploadButton dealId={id} companyId={eng?.company_id ?? null} onDone={reload} label="登録" className="sm" preset={{ doc_type: "注文書", side: "resource" }} />}</dd>

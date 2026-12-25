@@ -5,7 +5,7 @@ import { invoiceHtml, type InvoiceView } from "../../shared/invoiceHtml";
 import { all, audit, first, getSettings, insert, pick, run, update } from "../db";
 import { HttpError, type AppEnv, type Ctx } from "../env";
 import { sendMail, sendMailDetailed } from "../mail";
-import { aggregateByOwner, computeMonthly, dealScope, ensureMonth, loadMonthly, MONTHLY_SELECT, stripIncentive, type MonthlyRow } from "../monthly";
+import { aggregateByOwner, canEditRow, computeMonthly, dealScope, ensureMonth, loadMonthly, MONTHLY_SELECT, stripIncentive, type MonthlyRow } from "../monthly";
 import { collectAlerts, runDaily } from "../alerts";
 import { requireRole, } from "../auth";
 import { assertDealAccess, assertTimes } from "./core";
@@ -31,9 +31,11 @@ r.post("/monthly/ensure", async (c) => {
 
 r.get("/monthly", async (c) => {
   const month = monthQ(c);
-  const rows = await loadMonthly(c.env, c.get("user"), month);
+  // 月次・経理は全員が全案件を見られる（入力できるのは can_edit の行だけ）
+  const u = c.get("user");
+  const rows = await loadMonthly(c.env, null, month);
   const agg = aggregateByOwner(rows);
-  return c.json({ month, rows: rows.map(stripIncentive), summary: { consistent: agg.consistent, grossTotal: agg.grossTotal, allocated: agg.allocated } });
+  return c.json({ month, rows: rows.map((r) => ({ ...stripIncentive(r), can_edit: canEditRow(u, r) })), summary: { consistent: agg.consistent, grossTotal: agg.grossTotal, allocated: agg.allocated } });
 });
 
 const MONTHLY_FIELDS = [
@@ -56,7 +58,7 @@ r.patch("/monthly/:id", async (c) => {
   await update(c.env.DB, "monthly", idParam(c), data);
   await audit(c, "monthly.update", "monthly", idParam(c), data);
   const row = await first<MonthlyRow>(c.env.DB, `${MONTHLY_SELECT} WHERE m.id = ?`, idParam(c));
-  return c.json(stripIncentive(computeMonthly(row!)));
+  return c.json({ ...stripIncentive(computeMonthly(row!)), can_edit: true });
 });
 
 /** 元表に近い1行1案件の CSV（Excel で開ける BOM 付き） */

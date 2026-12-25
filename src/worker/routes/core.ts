@@ -6,7 +6,7 @@ import { all, audit, first, getSettings, insert, pick, run, update } from "../db
 import { HttpError, type AppEnv, type Ctx } from "../env";
 import { MAIL_PURPOSE_LABEL, mailEnabled, mailFrom, sendMail, sendMailDetailed, type MailPurpose } from "../mail";
 import { companyDocSql, DEAL_CONTRACT_COLUMNS } from "../contracts";
-import { computeMonthly, DEAL_DUE_FIELDS, dealScope, dueDatesFor, DUE_KINDS, MONTHLY_SELECT, stripIncentive, type MonthlyRow } from "../monthly";
+import { canEditRow, computeMonthly, DEAL_DUE_FIELDS, dealScope, dueDatesFor, DUE_KINDS, MONTHLY_SELECT, stripIncentive, type MonthlyRow } from "../monthly";
 import { requireRole } from "../auth";
 
 const r = new Hono<AppEnv>();
@@ -169,7 +169,7 @@ async function assertDealAccess(c: Ctx, id: number) {
   const scope = dealScope(c.get("user"));
   const d = await first<any>(c.env.DB, `SELECT d.* FROM deals d WHERE d.id = ? AND ${scope.sql}`, id, ...scope.params);
   if (!d) {
-    if (await first(c.env.DB, "SELECT id FROM deals WHERE id = ?", id)) throw new HttpError(403, "この案件を編集・入力できるのは、案件担当・要員担当の人とマネージャー以上です");
+    if (await first(c.env.DB, "SELECT id FROM deals WHERE id = ?", id)) throw new HttpError(403, "この案件を操作（編集・複製・削除・月次の入力）できるのは、自分が登録した人・案件担当・要員担当の人とマネージャー以上です");
     throw new HttpError(404, "案件が見つかりません");
   }
   return d;
@@ -298,8 +298,8 @@ r.delete("/deals/:id", async (c) => {
   const id = idParam(c);
   const u = c.get("user");
   const d = await assertDealView(c, id);
-  if (u.role === "member" && d.created_by !== u.id)
-    throw new HttpError(403, "メンバーは自分が登録した案件だけ削除できます（マネージャー以上に依頼してください）");
+  if (!canEditRow(u, d))
+    throw new HttpError(403, "メンバーは自分が登録した案件か、担当（案件担当・要員担当）の案件だけ削除できます");
   const inv = await first<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM invoice_items WHERE deal_id = ?", id);
   if (inv && inv.n > 0) throw new HttpError(400, "請求書に載っている案件は削除できません（状態を「終了」にしてください）");
   const snapshot = {

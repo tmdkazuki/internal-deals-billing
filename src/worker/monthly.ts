@@ -4,13 +4,18 @@ import { all, getSettings } from "./db";
 import type { Env, SessionUser } from "./env";
 import { atLeast } from "../shared/calc";
 
-/** メンバーは自分が担当（案件・要員・インセン）の案件だけ見える */
+/** メンバーの「自分の案件」＝案件担当・要員担当か、自分が登録した案件（編集・複製・削除・月次入力ができる範囲） */
 export function dealScope(user: SessionUser, alias = "d"): { sql: string; params: unknown[] } {
   if (atLeast(user.role, "manager")) return { sql: "1=1", params: [] };
   return {
-    sql: `(${alias}.sales_owner_id = ? OR ${alias}.resource_owner_id = ?)`,
-    params: [user.id, user.id],
+    sql: `(${alias}.sales_owner_id = ? OR ${alias}.resource_owner_id = ? OR ${alias}.created_by = ?)`,
+    params: [user.id, user.id, user.id],
   };
+}
+
+/** メンバーがその案件（または月次行）を編集できるか */
+export function canEditRow(user: SessionUser, r: { sales_owner_id?: number | null; resource_owner_id?: number | null; created_by?: number | null; deal_created_by?: number | null }) {
+  return atLeast(user.role, "manager") || r.sales_owner_id === user.id || r.resource_owner_id === user.id || (r.created_by ?? r.deal_created_by) === user.id;
 }
 
 /** その月に稼働している案件（契約期間が重なる・期間未入力で稼働中） */
@@ -118,7 +123,7 @@ export interface MonthlyComputed extends MonthlyRow {
 export const MONTHLY_SELECT = `
   SELECT m.*, d.project_name, d.code, d.status, d.client_company_id, c.name AS client_name, d.client_contact,
     d.engineer_id, e.name AS engineer_name, bp.name AS bp_name, COALESCE(d.resource_contact, e.contact_name) AS resource_contact,
-    d.sales_owner_id, d.resource_owner_id, d.sales_incentive_owner_id, d.resource_incentive_owner_id,
+    d.sales_owner_id, d.resource_owner_id, d.sales_incentive_owner_id, d.resource_incentive_owner_id, d.created_by AS deal_created_by,
     su.name AS sales_owner_name, ru.name AS resource_owner_name,
     d.price, d.cost, d.support_fee AS deal_support_fee, d.support_fee_payee, d.support_fee_pay_day,
     COALESCE(d.sales_incentive_rate_override, siu.incentive_sales_rate,
@@ -159,8 +164,9 @@ export function computeMonthly(r: MonthlyRow): MonthlyComputed {
   return { ...r, calc_sales: sales, calc_cost: cost, calc_support_fee: fee, profit, open_tasks: open };
 }
 
-export async function loadMonthly(env: Env, user: SessionUser, month: string, extraWhere = "", ...extra: unknown[]) {
-  const scope = dealScope(user);
+/** user を null にすると全員分（月次・経理の画面は誰でも全案件を見られる） */
+export async function loadMonthly(env: Env, user: SessionUser | null, month: string, extraWhere = "", ...extra: unknown[]) {
+  const scope = user ? dealScope(user) : { sql: "1=1", params: [] as unknown[] };
   const rows = await all<MonthlyRow>(
     env.DB,
     `${MONTHLY_SELECT} WHERE m.month = ? AND ${scope.sql} ${extraWhere} ORDER BY c.name, d.project_name, e.name`,
