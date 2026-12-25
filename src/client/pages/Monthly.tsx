@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import { currentMonthJST, todayJST, yen } from "../../shared/calc";
+import { calcProfit, costTerms, currentMonthJST, salesTerms, settle, todayJST, yen } from "../../shared/calc";
 import { attempt, FieldForm, Link, Loading, Modal, Money, MonthPicker, Page, navigate, useApi, useCan, useLocation, type FieldGroup } from "../ui";
 
 /** 完了チェック（チェックで今日の日付が入る）＋期限表示 */
@@ -21,14 +21,8 @@ export function DoneCell({ done: saved, due, dueTime, onChange, na, disabled }: 
   </label>;
 }
 
-const EDIT_GROUPS: FieldGroup[] = [
-  { title: "実績", fields: [
-    { key: "work_hours", label: "稼働時間", type: "number" },
-    { key: "sales_amount", label: "売上（上書き）", type: "yen", minRole: "manager", hint: "空欄なら単価と精算幅から自動計算" },
-    { key: "cost_amount", label: "要員原価（上書き）", type: "yen", minRole: "manager", hint: "空欄なら自動計算" },
-    { key: "support_fee", label: "支援費（上書き）", type: "yen", minRole: "manager", hint: "空欄なら案件の支援費" },
-    { key: "extra_cost", label: "追加原価", type: "yen", minRole: "manager" },
-  ] },
+// 詳細の「経理の期限」と「メモ」（実績の欄は MonthlyDetail で自前に描く）
+const DUE_GROUPS: FieldGroup[] = [
   { title: "経理の期限（受領・送付の済みは一覧のチェックで記録します）", fields: [
     { key: "report_received_due", label: "報告書受領期限", type: "date" },
     { key: "report_received_due_time", label: "報告書受領期限（時刻）", type: "time" },
@@ -39,9 +33,74 @@ const EDIT_GROUPS: FieldGroup[] = [
     { key: "client_invoice_due", label: "顧客請求書 発行・送付期限", type: "date" },
     { key: "client_invoice_due_time", label: "顧客請求書 期限（時刻）", type: "time" },
     { key: "confirmed", label: "入力確認済み", type: "checkbox" },
-    { key: "notes", label: "メモ", type: "textarea" },
   ] },
 ];
+const NOTE_GROUPS: FieldGroup[] = [{ title: "メモ", fields: [{ key: "notes", label: "メモ", type: "textarea" }] }];
+/** 保存するときに見る項目（変わったものだけ送る） */
+const SAVE_KEYS = ["work_hours", "sales_amount", "cost_amount", "support_fee", "extra_cost", ...DUE_GROUPS[0].fields.map((f) => f.key), "notes"];
+
+/** 稼働時間から自動計算した値（上書きが無ければこれを使う） */
+function autoValues(e: any) {
+  return {
+    sales_amount: settle(salesTerms(e), e.work_hours),
+    cost_amount: settle(costTerms(e), e.work_hours),
+    support_fee: e.deal_support_fee ?? 0,
+  };
+}
+
+/** 月次の詳細：売上・原価・支援費は稼働時間から自動計算して入れておき、手で変えたときだけ上書きとして保存する */
+function MonthlyDetail({ edit, setEdit, onSave }: { edit: any; setEdit: (v: any) => void; onSave: () => void }) {
+  const can = useCan();
+  const isManager = can("manager");
+  const auto = autoValues(edit);
+  const val = (k: "sales_amount" | "cost_amount" | "support_fee") => edit[k] ?? auto[k];
+  const sales = val("sales_amount"), cost = val("cost_amount"), fee = val("support_fee");
+  const p = calcProfit({ sales, cost, supportFee: fee, extraCost: edit.extra_cost || 0, salesOwnerId: edit.sales_owner_id, resourceOwnerId: edit.resource_owner_id, salesRate: 0, resourceRate: 0 });
+  const settleNote = (fixed: number, lo: number | null, up: number | null, unit: number | null) =>
+    fixed ? "精算：固定（単価のまま）" : lo && up ? `精算 ${lo}〜${up}h${unit ? `・${unit}分単位` : ""}` : "精算幅なし（単価のまま）";
+  const money = (k: "sales_amount" | "cost_amount" | "support_fee", label: string, note: string) => {
+    const manual = edit[k] != null;
+    return <label>
+      <span className="lbl">{label}{!isManager && <small>（マネージャー以上のみ変更可）</small>}</span>
+      <input type="number" step={1} className="num" disabled={!isManager} value={val(k) ?? ""}
+        onChange={(e) => setEdit({ ...edit, [k]: e.target.value === "" ? null : Number(e.target.value) })} />
+      <small className="hint">{manual
+        ? <>手入力の値です（自動計算なら {yen(auto[k])}）{isManager && <button type="button" className="sm ghost" onClick={() => setEdit({ ...edit, [k]: null })}>自動に戻す</button>}</>
+        : <>自動計算：{note}</>}</small>
+    </label>;
+  };
+  return <>
+    <div className="preview-bar">
+      <span>売上 {yen(sales)}</span><span>原価 {yen(cost)}</span><span>粗利 <b>{yen(p.grossProfit)}</b></span>
+      <span>案件側粗利 {yen(p.salesSideProfit)}</span><span>要員側粗利 {yen(p.resourceSideProfit)}</span>
+    </div>
+    {!edit.can_edit && <p className="note">この案件は閲覧のみです。入力できるのは、案件を登録した人・案件担当・要員担当の人とマネージャー以上です。</p>}
+    <fieldset disabled={!edit.can_edit} className="plain">
+      <div className="field-form"><fieldset><legend>実績</legend>
+        <p className="note">稼働時間を入れると、売上・要員原価が案件の精算条件で自動計算されます。金額を手で変えると、その値で上書きします（マネージャー以上）。</p>
+        <div className="grid cols-3">
+          <label><span className="lbl">稼働時間（h）</span>
+            <input type="number" step="0.25" value={edit.work_hours ?? ""} onChange={(e) => setEdit({ ...edit, work_hours: e.target.value === "" ? null : Number(e.target.value) })} /></label>
+          {money("sales_amount", "売上", `${yen(edit.price)}・${settleNote(edit.c_settle_fixed, edit.c_settle_lower, edit.c_settle_upper, edit.c_settle_unit)}`)}
+          {money("cost_amount", "要員原価", `${yen(edit.cost)}・${settleNote(edit.r_settle_fixed, edit.r_settle_lower, edit.r_settle_upper, edit.r_settle_unit)}`)}
+          {money("support_fee", "支援費", "案件の支援費")}
+          <label><span className="lbl">追加原価{!isManager && <small>（マネージャー以上のみ変更可）</small>}</span>
+            <input type="number" step={1} className="num" disabled={!isManager} value={edit.extra_cost ?? 0} onChange={(e) => setEdit({ ...edit, extra_cost: e.target.value === "" ? 0 : Number(e.target.value) })} /></label>
+        </div>
+      </fieldset></div>
+      <FieldForm groups={DUE_GROUPS} value={edit} onChange={setEdit} />
+      {(edit.submit_rules || edit.other_conditions) && <div className="field-form"><fieldset><legend>案件の提出ルール・条件</legend>
+        <dl className="rules">
+          {edit.submit_rules && <><dt>提出先・提出ルール</dt><dd className="pre">{edit.submit_rules}</dd></>}
+          {edit.other_conditions && <><dt>条件・その他条件</dt><dd className="pre">{edit.other_conditions}</dd></>}
+        </dl>
+        <p className="muted small">変えるときは案件の編集画面（更新・条件・提出ルール）から。</p>
+      </fieldset></div>}
+      <FieldForm groups={NOTE_GROUPS} value={edit} onChange={setEdit} />
+    </fieldset>
+    <div className="form-foot"><button onClick={() => setEdit(null)}>閉じる</button>{edit.can_edit && <button className="primary" onClick={onSave}>保存</button>}</div>
+  </>;
+}
 
 export default function Monthly() {
   const { query } = useLocation();
@@ -121,19 +180,16 @@ export default function Monthly() {
       </table>{!data.rows.length && <p className="muted pad">この月の月次行はまだありません。「月次行を作成」を押すと、稼働中の案件から作成します（毎日の自動処理でも作成されます）。</p>}</div>
     </>}
     {edit && <Modal title={`${edit.project_name}／${edit.engineer_name ?? ""}（${edit.month}）`} onClose={() => setEdit(null)} wide>
-      <div className="preview-bar">
-        <span>売上 {yen(edit.calc_sales)}</span><span>原価 {yen(edit.calc_cost)}</span><span>粗利 {yen(edit.profit.grossProfit)}</span>
-        <span>案件側粗利 {yen(edit.profit.salesSideProfit)}</span><span>要員側粗利 {yen(edit.profit.resourceSideProfit)}</span>
-      </div>
-      {!edit.can_edit && <p className="note">この案件は閲覧のみです。入力できるのは、案件を登録した人・案件担当・要員担当の人とマネージャー以上です。</p>}
-      <fieldset disabled={!edit.can_edit} className="plain"><FieldForm groups={EDIT_GROUPS} value={edit} onChange={setEdit} /></fieldset>
-      <div className="form-foot"><button onClick={() => setEdit(null)}>閉じる</button>{edit.can_edit && <button className="primary" onClick={async () => {
+      <MonthlyDetail edit={edit} setEdit={setEdit} onSave={async () => {
         // 変えた項目だけ送る（ほかの人が同時に入れた値を上書きしない）
         const body: any = {};
-        for (const g of EDIT_GROUPS) for (const f of g.fields) if ((edit[f.key] ?? null) !== (edit._orig[f.key] ?? null)) body[f.key] = edit[f.key];
+        for (const k of SAVE_KEYS) if ((edit[k] ?? null) !== (edit._orig[k] ?? null)) body[k] = edit[k];
+        // 手で入れた金額が自動計算と同じなら上書きにしない（稼働時間に合わせて変わるように）
+        const auto = autoValues(edit);
+        for (const k of ["sales_amount", "cost_amount", "support_fee"] as const) if (k in body && body[k] === auto[k] && edit._orig[k] == null) delete body[k];
         if (!Object.keys(body).length) return setEdit(null);
         if (await patch(edit.id, body, "保存しました")) setEdit(null);
-      }}>保存</button>}</div>
+      }} />
     </Modal>}
   </Page>;
 }

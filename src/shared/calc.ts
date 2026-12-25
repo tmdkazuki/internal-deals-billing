@@ -15,22 +15,33 @@ export interface SettleTerms {
   upper?: number | null;  // 精算上限（時間）
   underRate?: number | null; // 控除単価（円/h）。未指定なら base/lower
   overRate?: number | null;  // 超過単価（円/h）。未指定なら base/upper
+  unitMinutes?: number | null; // 精算単位（分）。控除は単位に切り上げ、超過は単位に切り捨て。0・空欄なら丸めない
+  fixed?: boolean | number | null; // 精算：固定（稼働時間にかかわらず単価のまま）
 }
 
 /** 稼働時間から精算後の金額を出す（上下割・10円未満切り捨て） */
 export function settle(t: SettleTerms, hours?: number | null): number {
   const base = t.base || 0;
-  if (hours == null || !t.lower || !t.upper) return base;
+  if (t.fixed || hours == null || !t.lower || !t.upper) return base;
+  const unit = Number(t.unitMinutes) || 0;
   if (hours < t.lower) {
     const rate = t.underRate || Math.floor(base / t.lower / 10) * 10;
-    return base - Math.round((t.lower - hours) * rate);
+    let min = Math.round((t.lower - hours) * 60);           // 足りない時間（分）
+    if (unit > 0) min = Math.ceil(min / unit) * unit;         // 例：30分単位で15分不足 → 30分控除
+    return base - Math.round((min / 60) * rate);
   }
   if (hours > t.upper) {
     const rate = t.overRate || Math.floor(base / t.upper / 10) * 10;
-    return base + Math.round((hours - t.upper) * rate);
+    let min = Math.round((hours - t.upper) * 60);           // 超えた時間（分）
+    if (unit > 0) min = Math.floor(min / unit) * unit;        // 例：30分単位で45分超過 → 30分超過
+    return base + Math.round((min / 60) * rate);
   }
   return base;
 }
+
+/** 月次行（案件の精算条件つき）から、売上側（案件側）・原価側（要員側）の精算条件を作る */
+export const salesTerms = (r: any): SettleTerms => ({ base: r.price, lower: r.c_settle_lower, upper: r.c_settle_upper, underRate: r.c_under_rate, overRate: r.c_over_rate, unitMinutes: r.c_settle_unit, fixed: r.c_settle_fixed });
+export const costTerms = (r: any): SettleTerms => ({ base: r.cost, lower: r.r_settle_lower, upper: r.r_settle_upper, underRate: r.r_under_rate, overRate: r.r_over_rate, unitMinutes: r.r_settle_unit, fixed: r.r_settle_fixed });
 
 export interface ProfitInput {
   sales: number;

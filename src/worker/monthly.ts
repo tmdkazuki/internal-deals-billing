@@ -1,5 +1,5 @@
 // 月次行・フォロー行の自動作成と、月次の金額・粗利・インセンの算出
-import { addMonths, calcProfit, dayOf, settle, type ProfitResult } from "../shared/calc";
+import { addMonths, calcProfit, costTerms, dayOf, salesTerms, settle, type ProfitResult } from "../shared/calc";
 import { all, getSettings } from "./db";
 import type { Env, SessionUser } from "./env";
 import { atLeast } from "../shared/calc";
@@ -108,8 +108,9 @@ export interface MonthlyRow {
   price: number; cost: number; deal_support_fee: number; support_fee_payee: string | null; support_fee_pay_day: string | null;
   sales_incentive_rate: number; resource_incentive_rate: number; // 実効の率（案件の上書き → 個人 → 既定）
   support_fee_pay_offset: number; support_fee_pay_dom: number;
-  c_settle_lower: number | null; c_settle_upper: number | null; c_under_rate: number | null; c_over_rate: number | null;
-  r_settle_lower: number | null; r_settle_upper: number | null; r_under_rate: number | null; r_over_rate: number | null;
+  c_settle_lower: number | null; c_settle_upper: number | null; c_under_rate: number | null; c_over_rate: number | null; c_settle_unit: number | null; c_settle_fixed: number;
+  r_settle_lower: number | null; r_settle_upper: number | null; r_under_rate: number | null; r_over_rate: number | null; r_settle_unit: number | null; r_settle_fixed: number;
+  submit_rules: string | null; other_conditions: string | null;
   report_send_required: number; co_owner: string | null;
   client_pay_month_offset: number; client_pay_day: number; resource_pay_month_offset: number; resource_pay_day: number;
 }
@@ -131,9 +132,10 @@ export const MONTHLY_SELECT = `
     COALESCE(d.resource_incentive_rate_override, riu.incentive_resource_rate,
       (SELECT CAST(value AS REAL) FROM settings WHERE key = 'default_resource_incentive_rate'), 0) AS resource_incentive_rate,
     d.support_fee_pay_offset, d.support_fee_pay_dom,
-    d.c_settle_lower, d.c_settle_upper, d.c_under_rate, d.c_over_rate,
-    d.r_settle_lower, d.r_settle_upper, d.r_under_rate, d.r_over_rate,
-    d.report_send_required, d.co_owner,
+    d.c_settle_lower, d.c_settle_upper, d.c_under_rate, d.c_over_rate, d.c_settle_unit, d.c_settle_fixed,
+    d.r_settle_lower, d.r_settle_upper, d.r_under_rate, d.r_over_rate, d.r_settle_unit, d.r_settle_fixed,
+    d.submit_rules, d.other_conditions,
+    1 AS report_send_required, d.co_owner,
     d.client_pay_month_offset, d.client_pay_day, d.resource_pay_month_offset, d.resource_pay_day
   FROM monthly m
   JOIN deals d ON d.id = m.deal_id
@@ -146,8 +148,8 @@ export const MONTHLY_SELECT = `
   LEFT JOIN users riu ON riu.id = COALESCE(d.resource_incentive_owner_id, d.resource_owner_id)`;
 
 export function computeMonthly(r: MonthlyRow): MonthlyComputed {
-  const sales = r.sales_amount ?? settle({ base: r.price, lower: r.c_settle_lower, upper: r.c_settle_upper, underRate: r.c_under_rate, overRate: r.c_over_rate }, r.work_hours);
-  const cost = r.cost_amount ?? settle({ base: r.cost, lower: r.r_settle_lower, upper: r.r_settle_upper, underRate: r.r_under_rate, overRate: r.r_over_rate }, r.work_hours);
+  const sales = r.sales_amount ?? settle(salesTerms(r), r.work_hours);
+  const cost = r.cost_amount ?? settle(costTerms(r), r.work_hours);
   const fee = r.support_fee ?? r.deal_support_fee ?? 0;
   const profit = calcProfit({
     sales, cost, supportFee: fee, extraCost: r.extra_cost || 0,

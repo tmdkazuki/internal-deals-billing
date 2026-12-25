@@ -138,9 +138,10 @@ export const DEAL_FIELDS = [
   "r_settle_lower", "r_settle_upper", "r_under_rate", "r_over_rate",
   "client_pay_month_offset", "client_pay_day", "resource_pay_month_offset", "resource_pay_day",
   "client_contract_start", "client_contract_end", "client_order_received_at", "client_text_evidence",
-  "resource_contract_start", "resource_contract_end", "resource_order_sent_at", "resource_text_evidence",
+  "resource_contract_start", "resource_contract_end", "resource_text_evidence",
   ...DEAL_DUE_FIELDS,
-  "renewal_status", "contract_docs_due", "submit_rules", "report_send_required", "report_send_condition", "other_conditions",
+  "renewal_status", "contract_docs_due", "submit_rules", "other_conditions",
+  "c_settle_unit", "c_settle_fixed", "r_settle_unit", "r_settle_fixed",
   "source_ref", "notes",
 ] as const;
 /** インセン関連（インセンティブ画面から経営メンバーのみ変更） */
@@ -148,7 +149,7 @@ export const DEAL_INCENTIVE_FIELDS = ["sales_incentive_owner_id", "sales_incenti
 const NOT_NULL_DEFAULTS: Record<string, unknown> = {
   price: 0, cost: 0, support_fee: 0, support_fee_pay_offset: 1, support_fee_pay_dom: 31,
   client_pay_month_offset: 1, client_pay_day: 31, resource_pay_month_offset: 1, resource_pay_day: 31,
-  renewal_status: "未確認", report_send_required: 0, status: "active",
+  renewal_status: "未確認", status: "active", c_settle_fixed: 0, r_settle_fixed: 0,
 };
 
 /** 時刻の項目（*_time）は HH:MM だけ受け付ける */
@@ -162,6 +163,13 @@ function dealData(c: Ctx, body: any) {
   const data = pick(body, DEAL_FIELDS);
   for (const [k, v] of Object.entries(NOT_NULL_DEFAULTS)) if (k in data && data[k] == null) data[k] = v;
   assertTimes(data);
+  for (const k of ["c_settle_unit", "r_settle_unit"]) {
+    if (data[k] == null) continue;
+    const n = Number(data[k]);
+    if (!Number.isInteger(n) || n < 0 || n > 90) throw new HttpError(400, "精算単位は 0〜90 分の整数で入力してください");
+    data[k] = n;
+  }
+  for (const k of ["c_settle_fixed", "r_settle_fixed"]) if (k in data) data[k] = data[k] ? 1 : 0;
   return data;
 }
 

@@ -34,17 +34,27 @@ export const DEAL_GROUPS: FieldGroup[] = [
     ],
   },
   {
-    title: "精算・支払いサイト",
-    note: "稼働時間が下限を下回る／上限を超えると控除・超過を自動計算します（単価未入力なら 単価÷時間 を10円未満切り捨て）。",
+    title: "精算",
+    note: "稼働時間が下限を下回る／上限を超えると控除・超過を自動計算します（単価未入力なら 単価÷時間 を10円未満切り捨て）。精算単位を入れると、不足は単位に切り上げて控除、超過は単位に切り捨てて加算します（例：30分単位で139.75h → 30分控除、180.75h → 30分超過）。「精算：固定」にすると、稼働時間にかかわらず単価のままです。",
+    cols: 3,
     fields: [
       { key: "c_settle_lower", label: "案件側 精算下限(h)", type: "number" },
       { key: "c_settle_upper", label: "案件側 精算上限(h)", type: "number" },
+      { key: "c_settle_unit", label: "案件側 精算単位（分）", type: "number", placeholder: "0〜90（例：30）", hint: "0・空欄なら丸めない" },
       { key: "c_under_rate", label: "案件側 控除単価", type: "yen" },
       { key: "c_over_rate", label: "案件側 超過単価", type: "yen" },
+      { key: "c_settle_fixed", label: "案件側 精算：固定（幅に関係なく単価のまま）", type: "checkbox" },
       { key: "r_settle_lower", label: "要員側 精算下限(h)", type: "number" },
       { key: "r_settle_upper", label: "要員側 精算上限(h)", type: "number" },
+      { key: "r_settle_unit", label: "要員側 精算単位（分）", type: "number", placeholder: "0〜90（例：30）", hint: "0・空欄なら丸めない" },
       { key: "r_under_rate", label: "要員側 控除単価", type: "yen" },
       { key: "r_over_rate", label: "要員側 超過単価", type: "yen" },
+      { key: "r_settle_fixed", label: "要員側 精算：固定（幅に関係なく単価のまま）", type: "checkbox" },
+    ],
+  },
+  {
+    title: "支払いサイト",
+    fields: [
       { key: "client_pay_month_offset", label: "支払いサイト 案件側（入金）", type: "select", options: offsets },
       { key: "client_pay_day", label: "入金日", type: "select", options: days },
       { key: "resource_pay_month_offset", label: "支払いサイト 要員側（支払）", type: "select", options: offsets },
@@ -65,7 +75,6 @@ export const DEAL_GROUPS: FieldGroup[] = [
     fields: [
       { key: "resource_contract_start", label: "個別契約 開始日", type: "date" },
       { key: "resource_contract_end", label: "個別契約 終了日", type: "date" },
-      { key: "resource_order_sent_at", label: "注文書送付日（弊社→BP・要員側）", type: "date" },
       { key: "resource_text_evidence", label: "テキストエビデンス", type: "textarea" },
     ],
   },
@@ -74,8 +83,6 @@ export const DEAL_GROUPS: FieldGroup[] = [
     fields: [
       { key: "renewal_status", label: "更新対応", type: "select", options: ["未確認", "調整中", "継続", "終了"] },
       { key: "contract_docs_due", label: "契約書類完了期限", type: "date" },
-      { key: "report_send_required", label: "作業報告書を案件側へ送付する", type: "checkbox" },
-      { key: "report_send_condition", label: "報告書送付の条件（必要時のみ）" },
       { key: "submit_rules", label: "提出先・提出ルール", type: "textarea" },
       { key: "other_conditions", label: "条件・その他条件", type: "textarea" },
       { key: "notes", label: "備考", type: "textarea" },

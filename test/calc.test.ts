@@ -9,6 +9,13 @@ describe("精算", () => {
   it("下限割れは 単価÷下限 で控除", () => expect(settle(t, 130)).toBe(800000 - 10 * 5710));
   it("単価の指定があればそれを使う", () => expect(settle({ ...t, overRate: 5000 }, 182)).toBe(810000));
   it("稼働時間なしは単価のまま", () => expect(settle(t, null)).toBe(800000));
+  const u = { ...t, underRate: 6000, overRate: 4000, unitMinutes: 30 };
+  it("30分単位：139.5h は30分控除", () => expect(settle(u, 139.5)).toBe(800000 - 3000));
+  it("30分単位：139.75h（15分不足）も30分控除", () => expect(settle(u, 139.75)).toBe(800000 - 3000));
+  it("30分単位：139.25h（45分不足）は60分控除", () => expect(settle(u, 139.25)).toBe(800000 - 6000));
+  it("30分単位：180.75h（45分超過）は30分超過", () => expect(settle(u, 180.75)).toBe(800000 + 2000));
+  it("30分単位：180.25h（15分超過）は超過なし", () => expect(settle(u, 180.25)).toBe(800000));
+  it("精算：固定なら幅を外れても単価のまま", () => expect(settle({ ...u, fixed: 1 }, 120)).toBe(800000));
 });
 
 describe("粗利・インセン", () => {

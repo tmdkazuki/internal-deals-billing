@@ -2,7 +2,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| 版 | 1.4（マイグレーション 0001〜0007 適用後） |
+| 版 | 1.5（マイグレーション 0001〜0008 適用後） |
 | 作成日 | 2026-12-20 |
 | DB | Cloudflare D1（SQLite） |
 | 関連資料 | [要件定義書](requirements.md)／[基本設計書](basic-design.md)／[ER図](er-diagram.md) |
@@ -169,6 +169,10 @@ erDiagram
     real r_settle_upper "要員側 精算上限"
     integer r_under_rate "要員側 控除単価"
     integer r_over_rate "要員側 超過単価"
+    integer c_settle_unit "案件側 精算単位（分）"
+    integer c_settle_fixed "案件側 精算：固定"
+    integer r_settle_unit "要員側 精算単位（分）"
+    integer r_settle_fixed "要員側 精算：固定"
     integer client_pay_month_offset "案件側 入金サイト（何ヶ月後）"
     integer client_pay_day "案件側 入金日（31=末日）"
     integer resource_pay_month_offset "要員側 支払サイト（何ヶ月後）"
@@ -176,18 +180,18 @@ erDiagram
     text client_contract_start "案件側 契約開始"
     text client_contract_end "案件側 契約終了"
     text client_renewal_date "案件側更新日（未使用）"
-    text client_order_received_at "注文書受領（案件側→弊社）"
+    text client_order_received_at "注文書受領（未使用）"
     text client_text_evidence "テキストエビデンス"
     text resource_contract_start "要員側 契約開始"
     text resource_contract_end "要員側 契約終了"
     text resource_renewal_date "要員側 更新日（未使用）"
-    text resource_order_sent_at "注文書送付（弊社→BP・要員側）"
+    text resource_order_sent_at "注文書送付（未使用）"
     text resource_text_evidence "要員側 テキストエビデンス"
     text renewal_status "更新対応（未確認/調整中/継続/終了）"
     text contract_docs_due "契約書類完了期限"
     text submit_rules "提出先・提出ルール"
-    integer report_send_required "作業報告書を案件側へ送付するか"
-    text report_send_condition "報告書送付の条件"
+    integer report_send_required "報告書送付の要否（未使用・常に必要）"
+    text report_send_condition "報告書送付の条件（未使用）"
     text other_conditions "条件・その他条件"
     text source_ref "元表No./元表行（移行時の照合用）"
     text notes "備考"
@@ -515,6 +519,10 @@ erDiagram
 | r_settle_upper | REAL |  |  |  |  | 要員側 精算上限 |
 | r_under_rate | INTEGER |  |  |  |  | 要員側 控除単価 |
 | r_over_rate | INTEGER |  |  |  |  | 要員側 超過単価 |
+| c_settle_unit | INTEGER |  |  |  |  | 案件側 精算単位（分、0〜90。空欄・0なら丸めない） |
+| c_settle_fixed | INTEGER |  | ○ | 0 |  | 案件側 精算：固定（1なら稼働時間に関係なく単価のまま） |
+| r_settle_unit | INTEGER |  |  |  |  | 要員側 精算単位（分） |
+| r_settle_fixed | INTEGER |  | ○ | 0 |  | 要員側 精算：固定 |
 | client_pay_month_offset | INTEGER |  | ○ | 1 |  | 案件側 入金サイト（何ヶ月後） |
 | client_pay_day | INTEGER |  | ○ | 31 |  | 案件側 入金日（31=末日） |
 | resource_pay_month_offset | INTEGER |  | ○ | 1 |  | 要員側 支払サイト（何ヶ月後） |
@@ -522,18 +530,18 @@ erDiagram
 | client_contract_start | TEXT |  |  |  |  | 案件側 契約開始 |
 | client_contract_end | TEXT |  |  |  |  | 案件側 契約終了 |
 | client_renewal_date | TEXT |  |  |  |  | 案件側更新日（未使用。次回更新日に統一） |
-| client_order_received_at | TEXT |  |  |  |  | 注文書受領（案件側→弊社） |
+| client_order_received_at | TEXT |  |  |  |  | 注文書受領（未使用。注文書・個別契約書の登録で判定） |
 | client_text_evidence | TEXT |  |  |  |  | テキストエビデンス |
 | resource_contract_start | TEXT |  |  |  |  | 要員側 契約開始 |
 | resource_contract_end | TEXT |  |  |  |  | 要員側 契約終了 |
 | resource_renewal_date | TEXT |  |  |  |  | 要員側 更新日（未使用。次回更新日に統一） |
-| resource_order_sent_at | TEXT |  |  |  |  | 注文書送付（弊社→BP・要員側） |
+| resource_order_sent_at | TEXT |  |  |  |  | 注文書送付（未使用。注文書・個別契約書の登録で判定） |
 | resource_text_evidence | TEXT |  |  |  |  | 要員側 テキストエビデンス |
 | renewal_status | TEXT |  | ○ | '未確認' |  | 更新対応（未確認/調整中/継続/終了） |
 | contract_docs_due | TEXT |  |  |  |  | 契約書類完了期限 |
 | submit_rules | TEXT |  |  |  |  | 提出先・提出ルール |
-| report_send_required | INTEGER |  | ○ | 0 |  | 作業報告書を案件側へ送付するか |
-| report_send_condition | TEXT |  |  |  |  | 報告書送付の条件 |
+| report_send_required | INTEGER |  | ○ | 0 |  | 未使用（作業報告書の送付は常に必要として扱う） |
+| report_send_condition | TEXT |  |  |  |  | 未使用 |
 | other_conditions | TEXT |  |  |  |  | 条件・その他条件 |
 | source_ref | TEXT |  |  |  |  | 元表No./元表行（移行時の照合用） |
 | notes | TEXT |  |  |  |  | 備考 |
@@ -824,3 +832,4 @@ erDiagram
 | 0005_mail_senders_notice_split.sql | 招待・パスワード再設定・期限アラートの送信元・返信先の設定 |
 | 0006_deal_due_overrides.sql | 案件ごとの作業報告書・請求書の期限（deals.due_*_offset／due_*_day／due_*_time）、月次の期限の時刻（monthly.*_due_time） |
 | 0007_company_nda_required.sql | 取引先ごとに秘密保持契約書が必要か（companies.nda_required） |
+| 0008_settle_unit_fixed.sql | 精算単位・精算：固定（deals.c_/r_settle_unit・c_/r_settle_fixed） |

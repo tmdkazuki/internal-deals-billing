@@ -44,6 +44,10 @@ function OrderMarks({ d }: { d: any }) {
   </span>;
 }
 
+/** 精算の表示：固定／「140〜180h（30分単位）」 */
+const settleText = (lo: number | null, up: number | null, unit: number | null, fixed: number) =>
+  fixed ? "固定（稼働時間に関係なく単価のまま）" : `${lo ?? "—"}〜${up ?? "—"}h${unit ? `（${unit}分単位）` : ""}`;
+
 /** 複製のときに写さない項目 */
 const NOT_COPIED = ["id", "code", "source_ref", "created_by", "created_at", "updated_at"];
 
@@ -189,15 +193,13 @@ export function DealDetail({ id }: { id: number }) {
         <dt>注文書・個別契約</dt><dd><DocMark ok={!!ct.resource_order_doc} okText={docTitle(ct.resource_order_doc)} ngText="出していない" notNeeded={!ct.resource_order_required && !ct.resource_order_doc} title={ct.resource_order_required ? "" : "自社の要員のため不要"} />
           {!ct.resource_order_doc && !!ct.resource_order_required && canEdit && <UploadButton dealId={id} companyId={eng?.company_id ?? null} onDone={reload} label="登録" className="sm" preset={{ doc_type: "注文書", side: "resource" }} />}</dd>
         {!!ct.resource_order_required && <><dt>要員会社の契約</dt><dd><CompanyDocMarks basic={ct.bp_has_basic} nda={ct.bp_has_nda} ndaRequired={ct.bp_nda_required} /></dd></>}
-        <dt>注文書送付</dt><dd>{d.resource_order_sent_at ?? <span className="error-text">未送付</span>}</dd>
         <dt>次回更新日</dt><dd className="b">{nextRenewal(d.client_contract_end, d.resource_contract_end) ?? "—"}</dd>
         <dt>更新対応</dt><dd>{d.renewal_status}</dd><dt>書類完了期限</dt><dd>{d.contract_docs_due}</dd></dl></div>
       <div className="card"><h3>精算・支払い</h3><dl>
-        <dt>案件側 精算</dt><dd>{d.c_settle_lower ?? "—"}〜{d.c_settle_upper ?? "—"}h</dd>
-        <dt>要員側 精算</dt><dd>{d.r_settle_lower ?? "—"}〜{d.r_settle_upper ?? "—"}h</dd>
+        <dt>案件側 精算</dt><dd>{settleText(d.c_settle_lower, d.c_settle_upper, d.c_settle_unit, d.c_settle_fixed)}</dd>
+        <dt>要員側 精算</dt><dd>{settleText(d.r_settle_lower, d.r_settle_upper, d.r_settle_unit, d.r_settle_fixed)}</dd>
         <dt>入金サイト</dt><dd>{site(d.client_pay_month_offset, d.client_pay_day)}</dd>
         <dt>支払サイト</dt><dd>{site(d.resource_pay_month_offset, d.resource_pay_day)}</dd>
-        <dt>報告書送付</dt><dd>{d.report_send_required ? `必要 ${d.report_send_condition ?? ""}` : "不要"}</dd>
         <dt>提出ルール</dt><dd className="pre">{d.submit_rules}</dd></dl></div>
       <div className="card"><h3>期限（毎月）</h3><dl>
         {DUE_ROWS.map(([k, label]) => <span key={k} style={{ display: "contents" }}><dt>{label}</dt><dd>{dueRule(d, k)}</dd></span>)}

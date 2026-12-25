@@ -131,7 +131,8 @@ label.check { display: inline-flex; gap: 6px; align-items: center; }
 .field-form legend { font-weight: 700; padding: 0 6px; }
 .field-form .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px 16px; }
 .field-form .grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-@media (max-width: 720px) { .field-form .grid.cols-3 { grid-template-columns: 1fr; } }
+.field-form .grid.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 720px) { .field-form .grid.cols-3, .field-form .grid.cols-4 { grid-template-columns: 1fr; } }
 .field-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #4a5260; }
 .field-form label.wide { grid-column: 1 / -1; }
 .field-form label.check { flex-direction: row-reverse; justify-content: flex-end; align-items: center; gap: 8px; }
@@ -213,3 +214,4 @@ tr.muted td { color: var(--muted); }
 select.status-select { padding: 2px 6px; font-size: 12px; }
 select.status-select.st-締結済 { color: var(--ok); } select.status-select.st-未着手, select.status-select.st-送付済 { color: var(--warn); } select.status-select.st-失効 { color: #888; }
 fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
+dl.rules { display: grid; grid-template-columns: 160px 1fr; gap: 6px 12px; margin: 0; } dl.rules dt { color: #4a5260; font-size: 13px; } dl.rules dd { margin: 0; }
